@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: "Fredoka", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.font-display {
+  font-family: "Fredoka", "Noto Sans SC", sans-serif;
+}
+
+.font-hud-num {
+  font-family: "Fredoka", "JetBrains Mono", "Noto Sans SC", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pelicycle-outline {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px #25384a;
+  text-shadow: 0 2px 0 rgba(25, 42, 58, 0.45);
+}
+
+.pelicycle-outline-sm {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px #25384a;
+  text-shadow: 0 1px 0 rgba(25, 42, 58, 0.35);
+}
+
+.pelicycle-outline-lg {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 5px #384152;
+  text-shadow: 0 4px 0 rgba(28, 43, 56, 0.4);
+}

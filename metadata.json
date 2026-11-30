@@ -1,0 +1,6 @@
+{
+  "name": "鹈鹕单车 · PeliCycle",
+  "description": "3D海滨木栈道鹈鹕骑行小游戏，支持实时骑行轨迹可视化与多人在线竞技竞速。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
