@@ -1,3 +1,5 @@
+import type { HeatmapBucketTuple } from '../game/heatmap';
+import type { TrackThemeId } from '../game/tracks';
 import type {
   ClientMessage,
   RivalSnapshot,
@@ -15,6 +17,11 @@ export interface MultiplayerListener {
     rivals: RivalSnapshot[],
     allPlayers: Map<string, RivalSnapshot>
   ) => void;
+  onHeatmapSnapshot?: (
+    theme: TrackThemeId,
+    buckets: HeatmapBucketTuple[],
+    totalSamples: number
+  ) => void;
   onError?: (message: string) => void;
 }
 
@@ -28,6 +35,8 @@ export class MultiplayerClient {
   private currentRoom: RoomStatePayload | null = null;
   private playersMap = new Map<string, RivalSnapshot>();
   private lastEmitTime = 0;
+  private lastHeatmapSampleTime = 0;
+  private subscribedHeatmapTheme: TrackThemeId = 'tropical';
 
   constructor(listener: MultiplayerListener) {
     this.listener = listener;
@@ -49,6 +58,11 @@ export class MultiplayerClient {
     return out;
   }
 
+  public isSpectating(): boolean {
+    if (!this.currentRoom || !this.playerId) return false;
+    return Boolean(this.currentRoom.spectators?.some((s) => s.id === this.playerId));
+  }
+
   public connect() {
     if (this.destroyed) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
@@ -64,6 +78,7 @@ export class MultiplayerClient {
 
       ws.onopen = () => {
         this.send({ type: 'rooms:subscribe' });
+        this.send({ type: 'heatmap:subscribe', theme: this.subscribedHeatmapTheme });
       };
 
       ws.onmessage = (event) => {
@@ -116,6 +131,14 @@ export class MultiplayerClient {
     this.send({ type: 'room:join', code: code.trim().toUpperCase(), name, color });
   }
 
+  public spectateRoom(code: string, name: string) {
+    this.send({ type: 'room:spectate', code: code.trim().toUpperCase(), name });
+  }
+
+  public spectateLive(name: string, raceGoal = 1200) {
+    this.send({ type: 'room:spectate_live', name, raceGoal });
+  }
+
   public quickMatch(name: string, color: string) {
     this.send({ type: 'room:quickmatch', name, color });
   }
@@ -159,6 +182,7 @@ export class MultiplayerClient {
       lean: number;
       fish: number;
       alive: boolean;
+      dnf?: boolean;
       finished: boolean;
       finishTime: number | null;
       trailPoint?: { x: number; z: number; speed: number };
@@ -169,6 +193,23 @@ export class MultiplayerClient {
     if (!force && now - this.lastEmitTime < 50) return;
     this.lastEmitTime = now;
     this.send({ type: 'player:state', ...payload });
+  }
+
+  public subscribeHeatmap(theme: TrackThemeId) {
+    this.subscribedHeatmapTheme = theme;
+    this.send({ type: 'heatmap:subscribe', theme });
+  }
+
+  public emitHeatmapSamples(
+    theme: TrackThemeId,
+    trackSeed: number,
+    samples: Array<{ x: number; z: number }>
+  ) {
+    if (samples.length === 0) return;
+    const now = performance.now();
+    if (now - this.lastHeatmapSampleTime < 1200) return;
+    this.lastHeatmapSampleTime = now;
+    this.send({ type: 'heatmap:sample', theme, trackSeed, samples: samples.slice(-16) });
   }
 
   private handleServerMessage(msg: ServerMessage) {
@@ -199,6 +240,11 @@ export class MultiplayerClient {
         return;
       }
 
+      case 'heatmap:snapshot': {
+        this.listener.onHeatmapSnapshot?.(msg.theme, msg.buckets, msg.totalSamples);
+        return;
+      }
+
       case 'room:state': {
         this.currentRoom = msg.room;
         const activeIds = new Set<string>();
@@ -217,6 +263,7 @@ export class MultiplayerClient {
             lean: p.lean,
             fish: p.fish,
             alive: p.alive,
+            dnf: Boolean(p.dnf),
             finished: p.finished,
             finishTime: p.finishTime,
             trail: p.trail.length > 0 ? p.trail : existing?.trail ?? [],
@@ -240,6 +287,7 @@ export class MultiplayerClient {
           entry.lean = tickPlayer.lean;
           entry.fish = tickPlayer.fish;
           entry.alive = tickPlayer.alive;
+          entry.dnf = Boolean(tickPlayer.dnf);
           entry.finished = tickPlayer.finished;
           entry.finishTime = tickPlayer.finishTime;
           if (tickPlayer.trailPoint) {

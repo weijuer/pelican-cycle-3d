@@ -1,59 +1,49 @@
 import React from 'react';
-import { Trophy, Sun, CloudRain, Sunset, Bike } from 'lucide-react';
+import { CalendarCheck, Settings } from 'lucide-react';
 import { getBikePreset, type BikeTypeId } from '../game/bikes';
+import type { DailyQuestSummary } from '../game/dailyQuests';
 import { getTrackTheme, type TrackThemeId } from '../game/tracks';
-import { BIKE_COLORS, type BikeColorPreset } from '../game/types';
-import { WEATHER_LABELS, type WeatherCondition } from '../game/weather';
-import { BikeSkillIcon, TrackThemeIcon } from './GarageTrackModal';
 import { TitleEmblemSvg } from './HudIcons';
 
 interface TitleOverlayProps {
   bestDistance: number;
   onlineCount: number;
-  unlockedAchievementsCount: number;
-  totalAchievementsCount: number;
-  selectedColor: BikeColorPreset;
   bikeType: BikeTypeId;
   trackTheme: TrackThemeId;
-  weather: WeatherCondition;
-  onSelectColor: (preset: BikeColorPreset) => void;
-  onCycleBike: () => void;
-  onCycleTrack: () => void;
-  onCycleWeather: () => void;
+  dailySummary: DailyQuestSummary;
   onStartSolo: () => void;
   onOpenMultiplayer: () => void;
-  onOpenGarage: () => void;
-  onOpenAchievements: () => void;
+  onOpenDailyQuests: () => void;
+  onOpenSettings: () => void;
 }
 
+/**
+ * Clean, uncluttered coastal title screen keeping strictly the essential entry actions
+ * (Solo Ride, Online Multiplayer, Game Settings) while leaving the live 3D boardwalk
+ * and pelican cyclist unobstructed.
+ */
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   bestDistance,
   onlineCount,
-  unlockedAchievementsCount,
-  totalAchievementsCount,
-  selectedColor,
   bikeType,
   trackTheme,
-  weather,
-  onSelectColor,
-  onCycleBike,
-  onCycleTrack,
-  onCycleWeather,
+  dailySummary,
   onStartSolo,
   onOpenMultiplayer,
-  onOpenGarage,
-  onOpenAchievements,
+  onOpenDailyQuests,
+  onOpenSettings,
 }) => {
   const bikePreset = getBikePreset(bikeType);
   const trackPreset = getTrackTheme(trackTheme);
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-4 py-5 sm:py-7">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-8">
       {/* Upper Negative-Space Coastal Sky Title Lockup */}
-      <div className="flex flex-col items-center text-center pt-1 sm:pt-2">
-        <TitleEmblemSvg className="w-[330px] sm:w-[460px] h-auto drop-shadow-[0_6px_10px_rgba(20,60,80,0.22)]" />
+      <div className="flex flex-col items-center text-center">
+        <TitleEmblemSvg className="w-[min(310px,84vw)] sm:w-[440px] h-auto drop-shadow-[0_6px_10px_rgba(20,60,80,0.22)]" />
 
-        <div className="mt-3.5 sm:mt-4 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 pointer-events-auto">
+        {/* Essential Actions Only: Solo, Multiplayer, Settings */}
+        <div className="mt-4 sm:mt-5 w-full max-w-[340px] sm:max-w-none flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3.5 pointer-events-auto">
           <button
             type="button"
             data-start="true"
@@ -61,164 +51,92 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onStartSolo();
             }}
-            className="min-h-[48px] px-7 py-2.5 rounded-2xl bg-[#f46b55] hover:bg-[#e55a44] active:translate-y-0.5 text-white font-bold text-lg tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap"
+            className="min-h-[48px] sm:min-h-[52px] px-7 py-2.5 rounded-2xl bg-[#f46b55] hover:bg-[#e55a44] active:translate-y-0.5 text-white font-bold text-base sm:text-lg tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap"
           >
             开始单人骑行
           </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenMultiplayer();
-            }}
-            className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#fff8ec] hover:bg-[#ffefd4] active:translate-y-0.5 text-[#25384a] font-bold text-base sm:text-lg tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap"
-          >
-            多人在线竞技
-          </button>
+          <div className="grid grid-cols-3 sm:flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenMultiplayer();
+              }}
+              className="min-h-[46px] sm:min-h-[52px] px-3 sm:px-5 py-2.5 rounded-2xl bg-[#fff8ec] hover:bg-[#ffefd4] active:translate-y-0.5 text-[#25384a] font-bold text-xs sm:text-base tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap"
+            >
+              多人在线竞技
+            </button>
 
-          <button
-            type="button"
-            data-testid="open-garage-button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenGarage();
-            }}
-            className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#e3f7fc] hover:bg-[#cbf0f9] active:translate-y-0.5 text-[#25384a] font-bold text-base tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-          >
-            <Bike className="w-5 h-5 text-[#0f8da6]" />
-            <span>车库与赛道</span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-daily-quests-button"
+              aria-label="打开每日骑行任务"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenDailyQuests();
+              }}
+              className="relative min-h-[46px] sm:min-h-[52px] px-3 sm:px-4 py-2.5 rounded-2xl bg-[#fff1d0] hover:bg-[#ffe4a6] active:translate-y-0.5 text-[#25384a] font-bold text-xs sm:text-base tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1.5"
+            >
+              <CalendarCheck className="w-4 h-4 sm:w-5 sm:h-5 text-[#e65a44] shrink-0" />
+              <span>每日任务</span>
+              <span className="font-hud-num text-[11px] font-black text-[#b45309]">
+                {dailySummary.completedCount}/{dailySummary.totalCount}
+              </span>
+              {dailySummary.claimableCount > 0 && (
+                <span
+                  data-testid="daily-claimable-badge"
+                  className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#ef4444] border-2 border-[#25384a] text-white text-[10px] font-black font-hud-num flex items-center justify-center"
+                >
+                  {dailySummary.claimableCount}
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenAchievements();
-            }}
-            className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#fff3d1] hover:bg-[#ffe7a8] active:translate-y-0.5 text-[#25384a] font-bold text-base tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-          >
-            <Trophy className="w-5 h-5 text-[#e2821e]" />
-            <span>成就</span>
-            <span className="font-hud-num text-sm text-[#a65b12]">
-              {unlockedAchievementsCount}/{totalAchievementsCount}
-            </span>
-          </button>
+            <button
+              type="button"
+              data-testid="open-settings-button"
+              aria-label="打开游戏设置"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenSettings();
+              }}
+              className="min-h-[46px] sm:min-h-[52px] px-3 sm:px-4 py-2.5 rounded-2xl bg-[#e3f7fc] hover:bg-[#cbf0f9] active:translate-y-0.5 text-[#25384a] font-bold text-xs sm:text-base tracking-wide border-[3px] border-[#25384a] shadow-[0_4px_0_#25384a] transition-transform cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1.5"
+            >
+              <Settings className="w-4 h-4 sm:w-5 sm:h-5 text-[#0f8da6] shrink-0" />
+              <span>游戏设置</span>
+            </button>
+          </div>
         </div>
 
-        {/* Cruiser color picker + quick Bike / Track / Weather chips in upper sky negative space */}
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5 pointer-events-auto">
-          <div
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 border-[#25384a] shadow-[0_2px_0_rgba(24,42,58,0.28)]"
-            style={{ backgroundColor: 'rgba(255, 249, 238, 0.92)' }}
-            role="radiogroup"
-            aria-label="选择单车配色"
-          >
-            <span className="text-xs font-bold text-[#25384a] mr-0.5 whitespace-nowrap">涂装</span>
-            {BIKE_COLORS.map((preset) => {
-              const active = preset.id === selectedColor.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  aria-label={`单车配色：${preset.name}`}
-                  onClick={() => onSelectColor(preset)}
-                  className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                    active ? 'scale-110 border-[#25384a] ring-2 ring-[#f46b55]' : 'border-white hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: preset.bikeHex }}
-                  title={preset.name}
-                />
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            data-testid="title-bike-toggle"
-            data-bike={bikeType}
-            aria-label={`切换单车类型：${bikePreset.nameZh}`}
-            title={`当前单车：${bikePreset.nameZh}（${bikePreset.skillNameZh}）· 点击快速切换`}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onCycleBike();
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 border-[#25384a] text-xs font-bold text-[#25384a] shadow-[0_2px_0_rgba(24,42,58,0.28)] cursor-pointer transition-colors hover:bg-[#ffefd4]"
-            style={{ backgroundColor: 'rgba(255, 249, 238, 0.92)' }}
-          >
-            <span
-              className="w-4 h-4 rounded flex items-center justify-center text-white shrink-0"
-              style={{ backgroundColor: bikePreset.accentHex }}
-            >
-              <BikeSkillIcon kind={bikePreset.skillKind} className="w-3 h-3" />
-            </span>
-            <span className="whitespace-nowrap">
-              {bikePreset.nameZh} · {bikePreset.skillShortZh}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="title-track-toggle"
-            data-track={trackTheme}
-            aria-label={`切换关卡赛道：${trackPreset.nameZh}`}
-            title={`当前赛道：${trackPreset.nameZh} · 点击快速切换`}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onCycleTrack();
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 border-[#25384a] text-xs font-bold text-[#25384a] shadow-[0_2px_0_rgba(24,42,58,0.28)] cursor-pointer transition-colors hover:bg-[#ffefd4]"
-            style={{ backgroundColor: 'rgba(255, 249, 238, 0.92)' }}
-          >
-            <span
-              className="w-4 h-4 rounded flex items-center justify-center text-white shrink-0"
-              style={{ backgroundColor: trackPreset.badgeHex }}
-            >
-              <TrackThemeIcon theme={trackTheme} className="w-3 h-3" />
-            </span>
-            <span className="whitespace-nowrap">{trackPreset.nameZh}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="title-weather-toggle"
-            data-weather={weather}
-            aria-label={`切换天气：${WEATHER_LABELS[weather].labelZh}`}
-            title="点击切换晴天 / 阵雨 / 落日 [V]"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onCycleWeather();
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 border-[#25384a] text-xs font-bold text-[#25384a] shadow-[0_2px_0_rgba(24,42,58,0.28)] cursor-pointer transition-colors hover:bg-[#ffefd4]"
-            style={{ backgroundColor: 'rgba(255, 249, 238, 0.92)' }}
-          >
-            {weather === 'rainy' ? (
-              <CloudRain className="w-4 h-4 text-[#4a7694]" />
-            ) : weather === 'sunset' ? (
-              <Sunset className="w-4 h-4 text-[#e86a38]" />
-            ) : (
-              <Sun className="w-4 h-4 text-[#e08b16]" />
-            )}
-            <span className="whitespace-nowrap">{WEATHER_LABELS[weather].labelZh}</span>
-          </button>
-
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#14374a]">
-            {bestDistance > 0 && <span className="font-hud-num">最远 {bestDistance} m</span>}
-            {bestDistance > 0 && <span aria-hidden="true">·</span>}
-            <span className="font-hud-num">当前在线 {Math.max(1, onlineCount)} 人</span>
-          </div>
+        {/* Quiet Single-Line Unboxed Metadata Summary */}
+        <div
+          className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs sm:text-sm font-bold text-[#14374a]"
+          data-testid="title-summary-line"
+        >
+          <span>{trackPreset.nameZh}</span>
+          <span aria-hidden="true">·</span>
+          <span>{bikePreset.nameZh}</span>
+          {bestDistance > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-hud-num">最远 {bestDistance} m</span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className="font-hud-num">在线 {Math.max(1, onlineCount)} 人</span>
         </div>
       </div>
 
-      {/* Bottom Safe-Margin Flat Control Hint (leaves 3D pelican 100% clear) */}
+      {/* Bottom Safe-Margin Flat Control Hint */}
       <div className="flex justify-center pb-0.5">
-        <p className="text-xs sm:text-sm font-bold text-[#fffdf7] pelicycle-outline-sm text-center whitespace-nowrap">
-          A / D 左右转向 · 空格跳跃 · Shift / E 释放技能（氮气加速 / 瞬时起飞）
+        <p className="hidden sm:block text-xs sm:text-sm font-bold text-[#fffdf7] pelicycle-outline-sm text-center whitespace-nowrap">
+          A / D 左右转向 · 空格跳跃 · Shift / E 释放技能 · C 切换视角
+        </p>
+        <p className="block sm:hidden text-[11px] font-bold text-[#fffdf7] pelicycle-outline-sm text-center">
+          左下角按键转向 · 右下角跳跃与释放技能
         </p>
       </div>
     </div>
   );
 };
-

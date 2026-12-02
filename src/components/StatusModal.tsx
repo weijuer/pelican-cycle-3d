@@ -1,8 +1,9 @@
 import React from 'react';
-import { Trophy } from 'lucide-react';
+import { CalendarCheck, Film, Share2, Trophy } from 'lucide-react';
 import { ACHIEVEMENTS } from '../game/achievements';
+import { getDailyQuestSummary } from '../game/dailyQuests';
 import { sortRaceRankings } from '../game/trackMath';
-import type { HudSnapshot } from '../game/types';
+import type { HudSnapshot, RoomStatePayload } from '../game/types';
 import { TrajectorySummaryChart } from './TrajectorySummaryChart';
 
 interface StatusModalProps {
@@ -10,11 +11,14 @@ interface StatusModalProps {
   playerName: string;
   playerColor: string;
   isRoomHost: boolean;
+  roomStatus?: RoomStatePayload['status'];
   onResume: () => void;
   onRestartSolo: () => void;
   onMultiplayerRematch: () => void;
   onReturnTitle: () => void;
   onOpenAchievements: () => void;
+  onOpenDailyQuests?: () => void;
+  onOpenReplay?: (openShareDirectly?: boolean) => void;
 }
 
 export const StatusModal: React.FC<StatusModalProps> = ({
@@ -22,11 +26,14 @@ export const StatusModal: React.FC<StatusModalProps> = ({
   playerName,
   playerColor,
   isRoomHost,
+  roomStatus,
   onResume,
   onRestartSolo,
   onMultiplayerRematch,
   onReturnTitle,
   onOpenAchievements,
+  onOpenDailyQuests,
+  onOpenReplay,
 }) => {
   if (hud.phase !== 'paused' && hud.phase !== 'gameover') return null;
 
@@ -76,41 +83,77 @@ export const StatusModal: React.FC<StatusModalProps> = ({
 
   // Game Over / Race Finish Modal
   const isMultiplayer = hud.mode === 'multiplayer';
+  const isSpectating = hud.spectating;
+  const localEliminated = !isSpectating && !hud.finished && (hud.dnf || hud.failReason !== null);
   const podium = isMultiplayer
     ? sortRaceRankings([
-        {
-          id: '__local__',
-          name: `${playerName} (你)`,
-          color: playerColor,
-          z: hud.distance,
-          fish: hud.fish,
-          finished: hud.finished,
-          finishTime: hud.finishTime,
-        },
+        ...(isSpectating
+          ? []
+          : [
+              {
+                id: '__local__',
+                name: `${playerName} (你)`,
+                color: playerColor,
+                z: hud.distance,
+                fish: hud.fish,
+                alive: !localEliminated,
+                dnf: hud.dnf || localEliminated,
+                finished: hud.finished,
+                finishTime: hud.finishTime,
+              },
+            ]),
         ...hud.rivals.map((r) => ({
           id: r.id,
           name: r.name,
           color: r.color,
           z: Math.round(r.z),
           fish: r.fish,
+          alive: r.alive,
+          dnf: Boolean(r.dnf || !r.alive),
           finished: r.finished,
           finishTime: r.finishTime,
         })),
       ])
     : [];
 
-  const myPlace = isMultiplayer ? podium.findIndex((p) => p.id === '__local__') + 1 : 0;
+  const myPlace = isMultiplayer && !isSpectating ? podium.findIndex((p) => p.id === '__local__') + 1 : 0;
+  const winner = podium[0] ?? null;
 
   const failHeadline =
-    hud.failReason === 'gap'
-      ? '掉进木栈道空档啦！'
-      : hud.failReason === 'water'
-        ? '冲出木栈道啦！'
-        : hud.failReason === 'obstacle'
-          ? '撞上栈道障碍了！'
-          : '鹈鹕骑累啦！';
+    hud.failReason === 'dnf'
+      ? 'DNF · 脱离轨道未完赛'
+      : hud.failReason === 'gap'
+        ? '掉进木栈道空档啦！'
+        : hud.failReason === 'water'
+          ? '冲出木栈道啦！'
+          : hud.failReason === 'obstacle'
+            ? '撞上栈道障碍了！'
+            : '鹈鹕骑累啦！';
+
+  const modalHeadline = isMultiplayer
+    ? isSpectating
+      ? '观战赛已结束'
+      : localEliminated
+        ? failHeadline
+        : myPlace === 1
+          ? '冠军冲线！'
+          : `第 ${myPlace} 名完赛`
+    : failHeadline;
+
+  const modalSubtitle = isMultiplayer
+    ? isSpectating
+      ? winner
+        ? `冠军：${winner.name} · 全程 ${hud.raceGoal} m · 共 ${podium.length} 位选手`
+        : `全程 ${hud.raceGoal} m 观战结束`
+      : localEliminated
+        ? hud.failReason === 'dnf'
+          ? `脱离赛道超时，强制结束本场（DNF · 第 ${myPlace} 名）· 推进 ${hud.distance} / ${hud.raceGoal} m`
+          : `本场未完赛（DNF · 第 ${myPlace} 名）· 推进 ${hud.distance} / ${hud.raceGoal} m`
+        : `耗时 ${hud.finishTime?.toFixed(1) ?? hud.elapsedTime.toFixed(1)} 秒 · 全程 ${hud.raceGoal} m`
+    : `本局抵达第 ${hud.level} 关 · 最高纪录 ${hud.bestDistance} m${hud.gapsCleared > 0 ? ` · 跃过空档 ${hud.gapsCleared} 处` : ''}`;
 
   const unlockedCount = hud.achievementProgress.unlockedIds.length;
+  const dailySummary = getDailyQuestSummary(hud.dailyQuestState);
 
   return (
     <div
@@ -119,16 +162,15 @@ export const StatusModal: React.FC<StatusModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={isMultiplayer ? '多人竞速结算' : '骑行结束'}
+      data-testid="status-modal"
     >
       <div className="w-full max-w-[520px] max-h-[92vh] overflow-y-auto rounded-3xl border-[3px] border-[#25384a] bg-[#fffaf0] text-[#25384a] shadow-[0_8px_0_rgba(25,42,58,0.42)] p-5 sm:p-6">
         <div className="text-center">
-          <h2 className="text-2xl sm:text-3xl font-black">
-            {isMultiplayer ? (myPlace === 1 ? '冠军冲线！' : `第 ${myPlace} 名完赛`) : failHeadline}
+          <h2 className="text-2xl sm:text-3xl font-black" data-testid="status-modal-headline">
+            {modalHeadline}
           </h2>
-          <p className="mt-1 text-sm text-[#4e6a7c] font-hud-num">
-            {isMultiplayer
-              ? `耗时 ${hud.finishTime?.toFixed(1) ?? hud.elapsedTime.toFixed(1)} 秒 · 全程 ${hud.raceGoal} m`
-              : `本局抵达第 ${hud.level} 关 · 最高纪录 ${hud.bestDistance} m${hud.gapsCleared > 0 ? ` · 跃过空档 ${hud.gapsCleared} 处` : ''}`}
+          <p className="mt-1 text-sm text-[#4e6a7c] font-hud-num" data-testid="status-modal-subtitle">
+            {modalSubtitle}
           </p>
         </div>
 
@@ -176,8 +218,12 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                   </div>
                   <div className="flex items-center gap-3 text-xs font-hud-num text-[#4a6678] shrink-0">
                     <span>小鱼 {r.fish}</span>
-                    <span>
-                      {r.finished && r.finishTime !== null ? `${r.finishTime.toFixed(1)}s` : `${r.z}m`}
+                    <span className={!r.finished && (r.dnf || !r.alive) ? 'text-[#d9483b] font-extrabold' : ''}>
+                      {r.finished && r.finishTime !== null
+                        ? `${r.finishTime.toFixed(1)}s`
+                        : r.dnf || !r.alive
+                          ? `DNF · ${r.z}m`
+                          : `${r.z}m`}
                     </span>
                   </div>
                 </div>
@@ -196,18 +242,65 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           />
         </div>
 
+        {/* Multiplayer Match Replay & Highlight Moment Share Actions */}
+        {isMultiplayer && onOpenReplay && (
+          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              data-testid="open-replay-button"
+              onClick={() => onOpenReplay(false)}
+              className="w-full px-4 py-2.5 rounded-2xl border-[2.5px] border-[#25384a] bg-[#1289a1] hover:bg-[#0e748a] text-white font-extrabold text-sm shadow-[0_3px_0_#25384a] cursor-pointer inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Film className="w-4 h-4 shrink-0" />
+              <span>比赛回放</span>
+              <span className="text-[11px] font-bold text-[#d5f5fb] opacity-95">关键节点剪辑</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-highlight-share-button"
+              onClick={() => onOpenReplay(true)}
+              className="w-full px-4 py-2.5 rounded-2xl border-[2.5px] border-[#25384a] bg-[#fff2d6] hover:bg-[#ffe5b2] text-[#25384a] font-extrabold text-sm shadow-[0_3px_0_#25384a] cursor-pointer inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Share2 className="w-4 h-4 shrink-0 text-[#f46b55]" />
+              <span>高光时刻分享</span>
+            </button>
+          </div>
+        )}
+
         {/* Action Buttons */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-          <button
-            type="button"
-            onClick={onOpenAchievements}
-            className="px-4 py-2.5 rounded-2xl border-2 border-[#25384a] bg-[#fff3d1] hover:bg-[#ffe7a8] font-bold text-sm cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-          >
-            <Trophy className="w-4 h-4 text-[#e2821e]" />
-            <span className="font-hud-num">
-              成就 {unlockedCount}/{ACHIEVEMENTS.length}
-            </span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenAchievements}
+              className="px-3.5 py-2.5 rounded-2xl border-2 border-[#25384a] bg-[#fff3d1] hover:bg-[#ffe7a8] font-bold text-sm cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            >
+              <Trophy className="w-4 h-4 text-[#e2821e]" />
+              <span className="font-hud-num">
+                成就 {unlockedCount}/{ACHIEVEMENTS.length}
+              </span>
+            </button>
+
+            {onOpenDailyQuests && (
+              <button
+                type="button"
+                data-testid="status-daily-quests-button"
+                onClick={onOpenDailyQuests}
+                className="relative px-3.5 py-2.5 rounded-2xl border-2 border-[#25384a] bg-[#ffefd4] hover:bg-[#ffe1b0] font-bold text-sm cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+              >
+                <CalendarCheck className="w-4 h-4 text-[#e65a44]" />
+                <span className="font-hud-num">
+                  每日 {dailySummary.completedCount}/{dailySummary.totalCount}
+                </span>
+                {dailySummary.claimableCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ef4444] border-2 border-[#25384a] text-white text-[10px] font-black font-hud-num flex items-center justify-center">
+                    {dailySummary.claimableCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
@@ -219,10 +312,13 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             </button>
 
           {isMultiplayer ? (
-            isRoomHost ? (
+            isSpectating ? null : roomStatus === 'racing' ? (
+              <span className="text-xs font-bold text-[#5a7485]">等待其他选手结束比赛...</span>
+            ) : isRoomHost ? (
               <button
                 type="button"
                 data-start="true"
+                data-testid="multiplayer-rematch-button"
                 onClick={onMultiplayerRematch}
                 className="px-6 py-2.5 rounded-2xl border-[3px] border-[#25384a] bg-[#f46b55] hover:bg-[#e55a44] text-white font-bold text-base shadow-[0_4px_0_#25384a] cursor-pointer whitespace-nowrap"
               >

@@ -149,7 +149,14 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
                   >
                     {isEquipped && <Check className="w-3.5 h-3.5 text-[#0d7a53]" />}
                     <span>{hat.nameZh}</span>
-                    {!isOwned && <span className="text-[10px] font-bold">Lv{hat.tier}</span>}
+                    {hat.limitedDaily && (
+                      <span className="text-[9.5px] font-black px-1 py-0.5 rounded bg-[#f46b55]/15 text-[#c2410c]">
+                        限定
+                      </span>
+                    )}
+                    {!isOwned && !hat.limitedDaily && (
+                      <span className="text-[10px] font-bold">Lv{hat.tier}</span>
+                    )}
                   </button>
                 );
               })}
@@ -184,7 +191,14 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({
                   >
                     {isEquipped && <Check className="w-3.5 h-3.5 text-[#0284c7]" />}
                     <span>{acc.nameZh}</span>
-                    {!isOwned && <span className="text-[10px] font-bold">Lv{acc.tier}</span>}
+                    {acc.limitedDaily && (
+                      <span className="text-[9.5px] font-black px-1 py-0.5 rounded bg-[#0ea5e9]/15 text-[#0369a1]">
+                        限定
+                      </span>
+                    )}
+                    {!isOwned && !acc.limitedDaily && (
+                      <span className="text-[10px] font-bold">Lv{acc.tier}</span>
+                    )}
                   </button>
                 );
               })}

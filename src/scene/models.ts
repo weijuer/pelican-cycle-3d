@@ -528,7 +528,7 @@ export function createPelicanRider(
   tiltGroup.add(leftLeg);
   tiltGroup.add(rightLeg);
 
-  // ---- UNLOCKABLE 3D PELICAN HATS (7 escalating designs across difficulty tiers!) ----
+  // ---- UNLOCKABLE 3D PELICAN HATS (7 achievement + 2 daily limited designs!) ----
   const hatGroups: Record<Exclude<PelicanHatId, 'none'>, THREE.Group> = {
     bucket: new THREE.Group(),
     straw: new THREE.Group(),
@@ -537,6 +537,8 @@ export function createPelicanRider(
     pirate: new THREE.Group(),
     crown: new THREE.Group(),
     poseidon: new THREE.Group(),
+    sunset_visor: new THREE.Group(),
+    coral_crown: new THREE.Group(),
   };
 
   // 1. Bucket Hat (Lv1)
@@ -734,13 +736,81 @@ export function createPelicanRider(
     neckGroup.add(g);
   }
 
-  // ---- UNLOCKABLE COMBINABLE 3D PELICAN ACCESSORIES (5 designs!) ----
+  // 8. Sunset Sport Visor (Daily Quest Limited)
+  {
+    const g = hatGroups.sunset_visor;
+    g.position.set(0, 0.82, -0.27);
+    const bandMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b57,
+      roughness: 0.35,
+      metalness: 0.15,
+    });
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0xffb703,
+      emissive: new THREE.Color(0xf46b55),
+      emissiveIntensity: 0.32,
+      roughness: 0.12,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.036, 8, 18), bandMat);
+    band.rotation.x = Math.PI / 2;
+    g.add(band);
+    const brim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.27, 0.025, 16, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+      visorMat
+    );
+    brim.position.set(0, -0.015, -0.08);
+    brim.rotation.x = 0.22;
+    g.add(brim);
+    g.visible = false;
+    neckGroup.add(g);
+  }
+
+  // 9. Coral Reef Neon Crown (Daily All-Clear Limited)
+  {
+    const g = hatGroups.coral_crown;
+    g.position.set(0, 0.83, -0.27);
+    const coralMat = new THREE.MeshStandardMaterial({
+      color: 0xff5e7e,
+      emissive: new THREE.Color(0xe11d48),
+      emissiveIntensity: 0.35,
+      roughness: 0.2,
+      metalness: 0.45,
+    });
+    const pearlMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8e7,
+      emissive: new THREE.Color(0x38bdf8),
+      emissiveIntensity: 0.4,
+      roughness: 0.12,
+      metalness: 0.25,
+    });
+    const baseRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.03, 8, 18), coralMat);
+    baseRing.rotation.x = Math.PI / 2;
+    g.add(baseRing);
+    for (let i = 0; i < 5; i++) {
+      const a = -0.9 + (i / 4) * 1.8;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.18 + (i === 2 ? 0.08 : 0), 6), coralMat);
+      spire.position.set(Math.sin(a) * 0.17, 0.12 + (i === 2 ? 0.03 : 0), -Math.cos(a) * 0.17);
+      g.add(spire);
+      const gem = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), pearlMat);
+      gem.position.set(Math.sin(a) * 0.175, 0.22 + (i === 2 ? 0.06 : 0), -Math.cos(a) * 0.175);
+      g.add(gem);
+    }
+    g.visible = false;
+    neckGroup.add(g);
+  }
+
+  // ---- UNLOCKABLE COMBINABLE 3D PELICAN ACCESSORIES (5 achievement + 2 daily limited!) ----
   const accessoryGroups: Record<Exclude<PelicanAccessoryId, 'none'>, THREE.Group> = {
     sunglasses: new THREE.Group(),
     goggles: new THREE.Group(),
     lei: new THREE.Group(),
     cape: new THREE.Group(),
     star_wings: new THREE.Group(),
+    tropical_scarf: new THREE.Group(),
+    neon_cape: new THREE.Group(),
   };
 
   // 1. Coastal Sunglasses (Lv2)
@@ -883,6 +953,65 @@ export function createPelicanRider(
         g.add(feather);
       }
     }
+    g.visible = false;
+    tiltGroup.add(g);
+  }
+
+  // 6. Tropical Aloha Surf Scarf (Daily Quest Limited)
+  {
+    const g = accessoryGroups.tropical_scarf;
+    g.position.set(0, 1.56, 0.1);
+    const turquoiseMat = new THREE.MeshStandardMaterial({
+      color: 0x06b6d4,
+      emissive: new THREE.Color(0x0891b2),
+      emissiveIntensity: 0.22,
+      roughness: 0.4,
+    });
+    const coralTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b57,
+      roughness: 0.35,
+    });
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.048, 8, 18), turquoiseMat);
+    collar.rotation.x = Math.PI / 2 + 0.18;
+    collar.position.set(0, 0.12, -0.18);
+    g.add(collar);
+    for (const side of [-1, 1]) {
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.56), side < 0 ? turquoiseMat : coralTrimMat);
+      tail.position.set(side * 0.14, 0.04, 0.22);
+      tail.rotation.x = -0.16;
+      tail.rotation.y = side * 0.2;
+      g.add(tail);
+    }
+    g.visible = false;
+    tiltGroup.add(g);
+  }
+
+  // 7. Aurora Surf Neon Cape (Daily Quest Limited)
+  {
+    const g = accessoryGroups.neon_cape;
+    g.position.set(0, 1.62, 0.32);
+    const auroraMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: new THREE.Color(0x6366f1),
+      emissiveIntensity: 0.45,
+      roughness: 0.24,
+      metalness: 0.3,
+      side: THREE.DoubleSide,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xf472b6,
+      emissive: new THREE.Color(0xec4899),
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+    });
+    const mantle = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.03, 0.78), auroraMat);
+    mantle.position.set(0, -0.04, 0.34);
+    mantle.rotation.x = -0.3;
+    g.add(mantle);
+    const hem = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.1), trimMat);
+    hem.position.set(0, -0.16, 0.72);
+    hem.rotation.x = -0.3;
+    g.add(hem);
     g.visible = false;
     tiltGroup.add(g);
   }
@@ -1151,6 +1280,8 @@ export function createPelicanRider(
       hatGroups.pirate.visible = hat === 'pirate';
       hatGroups.crown.visible = hat === 'crown';
       hatGroups.poseidon.visible = hat === 'poseidon';
+      hatGroups.sunset_visor.visible = hat === 'sunset_visor';
+      hatGroups.coral_crown.visible = hat === 'coral_crown';
     },
     setAccessory: (accessory: PelicanAccessoryId) => {
       accessoryGroups.sunglasses.visible = accessory === 'sunglasses';
@@ -1158,6 +1289,8 @@ export function createPelicanRider(
       accessoryGroups.lei.visible = accessory === 'lei';
       accessoryGroups.cape.visible = accessory === 'cape';
       accessoryGroups.star_wings.visible = accessory === 'star_wings';
+      accessoryGroups.tropical_scarf.visible = accessory === 'tropical_scarf';
+      accessoryGroups.neon_cape.visible = accessory === 'neon_cape';
     },
   };
 }

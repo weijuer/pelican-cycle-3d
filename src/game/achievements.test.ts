@@ -4,8 +4,10 @@ import {
   ACHIEVEMENTS,
   createInitialAchievementState,
   evaluateAchievements,
+  getTrackThemeMedals,
   getUnlockedAccessories,
   getUnlockedHats,
+  getUnlockedTrackRewards,
 } from './achievements';
 import { createInitialRiderState, GOLDEN_CHARGE_PER_FISH, stepRiderPhysics } from './physics';
 import { getTrackCenterX } from './trackMath';
@@ -114,6 +116,30 @@ test('Coastal Legend unlocks either via 800m distance OR 55 collected fish', () 
     3000
   );
   assert.ok(res.newlyUnlocked.some((t) => t.id === 'ocean_legend' && t.hatReward === 'crown'));
+});
+
+test('Track achievement showcase medals track all 4 coastal theme rewards and unlock cleanly', () => {
+  const initial = createInitialAchievementState();
+  const initialMedals = getTrackThemeMedals(initial);
+  assert.equal(initialMedals.length, 4);
+  assert.deepEqual(
+    initialMedals.map((m) => m.themeId),
+    ['tropical', 'sakura', 'volcano', 'glacier']
+  );
+  assert.deepEqual(getUnlockedTrackRewards(initial), []);
+
+  // Unlock Fresh Catch (tropical) + Gap Jumper (sakura)
+  const r1 = evaluateAchievements(
+    initial,
+    { distance: 180, fish: 14, combo: 4, maxSpeedKmh: 72, gapsCleared: 4, weatherEventsSurvived: 0 },
+    1000
+  );
+  assert.deepEqual(getUnlockedTrackRewards(r1.nextState), ['tropical', 'sakura']);
+  const medalsAfter = getTrackThemeMedals(r1.nextState);
+  assert.equal(medalsAfter[0].unlocked, true);
+  assert.equal(medalsAfter[1].unlocked, true);
+  assert.equal(medalsAfter[2].unlocked, false);
+  assert.ok(medalsAfter[2].progressRatio > 0 && medalsAfter[2].progressRatio < 1);
 });
 
 test('Golden Fever triggers on full fish charge and makes rider smash through hazards safely', () => {

@@ -1,7 +1,9 @@
-import type { BikeTypeId } from './bikes';
-import type { TrackThemeId } from './tracks';
-import type { WeatherCondition } from './weather';
-import type { SuddenWeatherEventKind } from './weatherEvents';
+import type { BikeTypeId } from './bikes.ts';
+import type { CameraModeId } from './camera.ts';
+import type { DailyQuestState } from './dailyQuests.ts';
+import type { TrackThemeId } from './tracks.ts';
+import type { WeatherCondition } from './weather.ts';
+import type { SuddenWeatherEventKind } from './weatherEvents.ts';
 
 export type GamePhase = 'title' | 'lobby' | 'countdown' | 'playing' | 'paused' | 'gameover';
 
@@ -77,7 +79,9 @@ export type PelicanHatId =
   | 'aviator'
   | 'pirate'
   | 'crown'
-  | 'poseidon';
+  | 'poseidon'
+  | 'sunset_visor'
+  | 'coral_crown';
 
 export type PelicanAccessoryId =
   | 'none'
@@ -85,7 +89,9 @@ export type PelicanAccessoryId =
   | 'goggles'
   | 'lei'
   | 'cape'
-  | 'star_wings';
+  | 'star_wings'
+  | 'tropical_scarf'
+  | 'neon_cape';
 
 export interface PelicanHatPreset {
   id: PelicanHatId;
@@ -93,6 +99,7 @@ export interface PelicanHatPreset {
   nameEn: string;
   tier: AchievementTier;
   unlockHint: string;
+  limitedDaily?: boolean;
 }
 
 export interface PelicanAccessoryPreset {
@@ -101,6 +108,7 @@ export interface PelicanAccessoryPreset {
   nameEn: string;
   tier: AchievementTier;
   unlockHint: string;
+  limitedDaily?: boolean;
 }
 
 export const PELICAN_HATS: PelicanHatPreset[] = [
@@ -112,6 +120,22 @@ export const PELICAN_HATS: PelicanHatPreset[] = [
   { id: 'pirate', nameZh: '航海海盗帽', nameEn: 'Corsair Hat', tier: 3, unlockHint: '解锁「断桥飞侠」获得' },
   { id: 'crown', nameZh: '黄金皇冠', nameEn: 'Golden Crown', tier: 4, unlockHint: '解锁「海岸传奇」获得' },
   { id: 'poseidon', nameZh: '海神三叉冠', nameEn: 'Sea King Tiara', tier: 4, unlockHint: '解锁「海滨帝王」获得' },
+  {
+    id: 'sunset_visor',
+    nameZh: '日落遮阳帽',
+    nameEn: 'Sunset Visor',
+    tier: 3,
+    unlockHint: '完成每日任务「坡道腾跃」限定获得',
+    limitedDaily: true,
+  },
+  {
+    id: 'coral_crown',
+    nameZh: '珊瑚霓虹王冠',
+    nameEn: 'Coral Reef Crown',
+    tier: 4,
+    unlockHint: '完成全部 3 项每日任务限定获得',
+    limitedDaily: true,
+  },
 ];
 
 export const PELICAN_ACCESSORIES: PelicanAccessoryPreset[] = [
@@ -121,6 +145,22 @@ export const PELICAN_ACCESSORIES: PelicanAccessoryPreset[] = [
   { id: 'lei', nameZh: '热带花环', nameEn: 'Aloha Garland', tier: 3, unlockHint: '解锁「狂潮之神」获得' },
   { id: 'cape', nameZh: '冠军披风', nameEn: 'Champion Cape', tier: 3, unlockHint: '解锁「音速鹈鹕」获得' },
   { id: 'star_wings', nameZh: '星辉羽环', nameEn: 'Celestial Crest', tier: 4, unlockHint: '解锁「风暴主宰」获得' },
+  {
+    id: 'tropical_scarf',
+    nameZh: '热带冲浪丝巾',
+    nameEn: 'Aloha Surf Scarf',
+    tier: 3,
+    unlockHint: '完成每日任务「Tropical 连击」限定获得',
+    limitedDaily: true,
+  },
+  {
+    id: 'neon_cape',
+    nameZh: '极光冲浪披风',
+    nameEn: 'Aurora Surf Cape',
+    tier: 4,
+    unlockHint: '完成每日轮换挑战限定获得',
+    limitedDaily: true,
+  },
 ];
 
 export interface AchievementDefinition {
@@ -136,6 +176,7 @@ export interface AchievementDefinition {
   icon: AchievementIconKind;
   hatReward?: PelicanHatId;
   accessoryReward?: PelicanAccessoryId;
+  trackThemeReward?: TrackThemeId;
 }
 
 export interface AchievementProgressState {
@@ -150,8 +191,10 @@ export interface AchievementToast {
   description: string;
   accentHex: string;
   icon: AchievementIconKind;
+  source?: 'achievement' | 'daily_quest';
   hatReward?: PelicanHatId;
   accessoryReward?: PelicanAccessoryId;
+  trackThemeReward?: TrackThemeId;
   unlockedAt: number;
 }
 
@@ -176,6 +219,7 @@ export interface RiderPhysicsState {
   maxComboReached: number;
   comboTimer: number;
   gapsCleared: number;
+  rampJumps: number;
   lastGapSegmentCleared: number;
   fallingInGap: boolean;
   goldenGauge: number; // 0..100 charges up from Fish Frenzy
@@ -195,10 +239,14 @@ export interface RiderPhysicsState {
   hitFlashTimer: number;
   staggerTimer: number; // brief hitstun / control-lock wobble after colliding with dynamic obstacles
   slowTimer: number; // post-collision speed penalty window
+  offTrackTimer: number; // continuous seconds spent outside boardwalk bounds
+  totalOffTrackTime: number; // cumulative off-track exposure for DNF watchdog
+  offTrackRecoveries: number; // count of automatic track-edge recoveries used this run
   alive: boolean;
+  dnf: boolean;
   finished: boolean;
   finishTime: number | null;
-  failReason: 'stamina' | 'obstacle' | 'water' | 'gap' | null;
+  failReason: 'stamina' | 'obstacle' | 'water' | 'gap' | 'dnf' | null;
   maxSpeedReached: number;
   elapsedTime: number;
 }
@@ -224,6 +272,7 @@ export interface RivalSnapshot {
   lean: number;
   fish: number;
   alive: boolean;
+  dnf?: boolean;
   finished: boolean;
   finishTime: number | null;
   trail: Array<{ x: number; z: number; speed: number }>;
@@ -247,6 +296,7 @@ export interface HudSnapshot {
   combo: number;
   maxCombo: number;
   gapsCleared: number;
+  rampJumps: number;
   raceGoal: number;
   rank: number;
   totalRacers: number;
@@ -255,11 +305,18 @@ export interface HudSnapshot {
   calloutBanner: CalloutBanner | null;
   activeAchievementToast: AchievementToast | null;
   achievementProgress: AchievementProgressState;
+  dailyQuestState: DailyQuestState;
   equippedHat: PelicanHatId;
   unlockedHats: PelicanHatId[];
   equippedAccessory: PelicanAccessoryId;
   unlockedAccessories: PelicanAccessoryId[];
   failReason: RiderPhysicsState['failReason'];
+  dnf: boolean;
+  isOffTrack: boolean;
+  offTrackTimer: number;
+  offTrackDnfLimit: number;
+  offTrackRecoveries: number;
+  maxOffTrackRecoveries: number;
   finished: boolean;
   finishTime: number | null;
   elapsedTime: number;
@@ -280,6 +337,9 @@ export interface HudSnapshot {
   nitroActive: boolean;
   staggerActive: boolean;
   slowActive: boolean;
+  spectating: boolean;
+  spectateTargetId: string | null;
+  cameraMode: CameraModeId;
 }
 
 export interface BikeColorPreset {
@@ -314,6 +374,7 @@ export interface RoomPlayerInfo {
   lean: number;
   fish: number;
   alive: boolean;
+  dnf?: boolean;
   finished: boolean;
   finishTime: number | null;
   trail: Array<{ x: number; z: number; speed: number }>;
@@ -324,6 +385,7 @@ export interface RoomSummary {
   hostName: string;
   playerCount: number;
   maxPlayers: number;
+  spectatorCount?: number;
   status: 'waiting' | 'countdown' | 'racing' | 'finished';
   raceGoal: number;
 }
@@ -336,12 +398,15 @@ export interface RoomStatePayload {
   countdown: number;
   startTimestamp: number | null;
   players: RoomPlayerInfo[];
+  spectators?: Array<{ id: string; name: string }>;
 }
 
 export type ClientMessage =
   | { type: 'rooms:subscribe' }
   | { type: 'room:create'; name: string; color: string; raceGoal?: number }
   | { type: 'room:join'; code: string; name: string; color: string }
+  | { type: 'room:spectate'; code: string; name: string }
+  | { type: 'room:spectate_live'; name: string; raceGoal?: number }
   | { type: 'room:quickmatch'; name: string; color: string }
   | { type: 'room:leave' }
   | { type: 'room:ready'; ready: boolean }
@@ -358,9 +423,20 @@ export type ClientMessage =
       lean: number;
       fish: number;
       alive: boolean;
+      dnf?: boolean;
       finished: boolean;
       finishTime: number | null;
       trailPoint?: { x: number; z: number; speed: number };
+    }
+  | {
+      type: 'heatmap:subscribe';
+      theme: TrackThemeId;
+    }
+  | {
+      type: 'heatmap:sample';
+      theme: TrackThemeId;
+      trackSeed: number;
+      samples: Array<{ x: number; z: number }>;
     };
 
 export type ServerMessage =
@@ -369,6 +445,12 @@ export type ServerMessage =
   | { type: 'room:state'; room: RoomStatePayload }
   | { type: 'room:error'; message: string }
   | { type: 'room:closed'; reason: string }
+  | {
+      type: 'heatmap:snapshot';
+      theme: TrackThemeId;
+      buckets: Array<[number, number, number]>;
+      totalSamples: number;
+    }
   | {
       type: 'race:tick';
       players: Array<{
@@ -380,6 +462,7 @@ export type ServerMessage =
         lean: number;
         fish: number;
         alive: boolean;
+        dnf?: boolean;
         finished: boolean;
         finishTime: number | null;
         trailPoint?: { x: number; z: number; speed: number };

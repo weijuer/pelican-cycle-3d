@@ -8,12 +8,49 @@ import {
   saveAchievementState,
 } from '../game/achievements';
 import { getBikePreset, getNextBikeType, type BikeTypeId } from '../game/bikes';
-import { createInitialRiderState, GOLDEN_DURATION, stepRiderPhysics } from '../game/physics';
+import {
+  computeCameraRigTarget,
+  cycleCameraMode as getNextCameraMode,
+  loadCameraMode,
+  saveCameraMode,
+  type CameraModeId,
+} from '../game/camera';
+import {
+  claimDailyAllClearBonus,
+  claimDailyQuestReward,
+  evaluateDailyQuestProgress,
+  loadDailyQuestState,
+  mergeUnlockedAccessories,
+  mergeUnlockedHats,
+  saveDailyQuestState,
+  type DailyQuestReward,
+  type DailyQuestState,
+} from '../game/dailyQuests';
+import {
+  createInitialRiderState,
+  GOLDEN_DURATION,
+  MAX_MP_OFF_TRACK_RECOVERIES,
+  OFF_TRACK_DNF_TIMEOUT,
+  OFF_TRACK_POST_RECOVERY_DNF_DELAY,
+  stepRiderPhysics,
+} from '../game/physics';
+import {
+  buildReplayRecordingFromTrails,
+  type RaceReplayRecording,
+  type ReplayFrame,
+  type ReplayRiderMeta,
+  type ReplayRiderSample,
+} from '../game/replay';
+import {
+  buildSpectatorRoster,
+  resolveSpectatorTarget,
+} from '../game/spectator';
 import { getNextTrackTheme, getTrackTheme, type TrackThemeId } from '../game/tracks';
 import {
   appendTrailPoint,
   createSeededRng,
   DEFAULT_RACE_GOAL,
+  findNearestSafeTrackPoint,
   generateSegmentEntities,
   getActiveGapAt,
   getHazardWorldX,
@@ -172,6 +209,8 @@ interface NitroStreakSlot {
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
+  onInitProgress?: (progress: number, stageLabel: string) => void;
+  onReady?: () => void;
   onLocalRaceState?: (payload: {
     z: number;
     x: number;
@@ -180,6 +219,7 @@ export interface EngineCallbacks {
     lean: number;
     fish: number;
     alive: boolean;
+    dnf?: boolean;
     finished: boolean;
     finishTime: number | null;
     trailPoint?: { x: number; z: number; speed: number };
@@ -335,9 +375,18 @@ export class PelicycleEngine {
   private readonly chunks = new Map<number, ChunkRecord>();
   private finishArch: THREE.Group | null = null;
 
-  // Multiplayer rivals
+  // Multiplayer rivals & spectator mode
   private readonly rivalVisuals = new Map<string, RivalVisual>();
   private rivalSnapshots: RivalSnapshot[] = [];
+  private spectating = false;
+  private spectateTargetId: string | null = null;
+  private cameraMode: CameraModeId = loadCameraMode();
+
+  // Multiplayer match replay timeline buffer
+  private replayFrames: ReplayFrame[] = [];
+  private replaySampleAccum = 0;
+  private replayElapsed = 0;
+  private readonly replayRidersMeta = new Map<string, ReplayRiderMeta>();
 
   // Game state
   private phase: GamePhase = 'title';
@@ -353,6 +402,11 @@ export class PelicycleEngine {
   private levelBanner: { level: number; subtitle: string; expiresAt: number } | null = null;
   private calloutBanner: { kind: CalloutBanner['kind']; title: string; subtitle: string; expiresAt: number } | null = null;
   private achievementProgress: AchievementProgressState;
+  private dailyQuestState: DailyQuestState;
+  private dailyLastDistanceInt = 0;
+  private dailyLastFish = 0;
+  private dailyLastRampJumps = 0;
+  private dailyLastGapsCleared = 0;
   private achievementQueue: AchievementToast[] = [];
   private activeAchievementToast: { toast: AchievementToast; expiresAt: number } | null = null;
   private equippedHat: PelicanHatId = 'none';
@@ -365,6 +419,7 @@ export class PelicycleEngine {
   // Juice & Camera
   private hitstopTimer = 0;
   private cameraTrauma = 0;
+  private engineOffTrackWatchdog = 0;
   private squashX = 1;
   private squashY = 1;
   private camPos = new THREE.Vector3(0, 6.4, 7.5);
@@ -373,10 +428,13 @@ export class PelicycleEngine {
 
   // Input state
   private readonly keys = new Set<string>();
+  private touchSteerLeft = false;
+  private touchSteerRight = false;
   private jumpQueued = false;
   private jumpHeld = false;
   private skillQueued = false;
   private pointerActive = false;
+  private activePointerId: number | null = null;
   private pointerLastX = 0;
   private pointerStartY = 0;
   private pointerSteerVel = 0;
@@ -390,6 +448,7 @@ export class PelicycleEngine {
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.callbacks.onInitProgress?.(25, '正在唤醒 3D 海滨渲染引擎…');
 
     try {
       const saved = localStorage.getItem(BEST_STORAGE_KEY);
@@ -398,6 +457,7 @@ export class PelicycleEngine {
       // Ignore storage access errors
     }
     this.achievementProgress = loadAchievementState();
+    this.dailyQuestState = loadDailyQuestState();
 
     this.isSoftwareGl = detectSoftwareGl();
 
@@ -712,13 +772,13 @@ export class PelicycleEngine {
     // Restore persisted hat, accessory, bike type & track biome choices
     try {
       const savedHat = localStorage.getItem('pelicycle_hat_v1') as PelicanHatId | null;
-      const unlocked = getUnlockedHats(this.achievementProgress);
+      const unlocked = mergeUnlockedHats(this.achievementProgress, this.dailyQuestState);
       if (savedHat && unlocked.includes(savedHat)) {
         this.equippedHat = savedHat;
         this.playerRig.setHat(savedHat);
       }
       const savedAcc = localStorage.getItem('pelicycle_accessory_v1') as PelicanAccessoryId | null;
-      const unlockedAccs = getUnlockedAccessories(this.achievementProgress);
+      const unlockedAccs = mergeUnlockedAccessories(this.achievementProgress, this.dailyQuestState);
       if (savedAcc && unlockedAccs.includes(savedAcc)) {
         this.equippedAccessory = savedAcc;
         this.playerRig.setAccessory(savedAcc);
@@ -862,6 +922,7 @@ export class PelicycleEngine {
     document.body.dataset.weather = this.weatherState.target;
 
     // Initial state & world chunks
+    this.callbacks.onInitProgress?.(72, '正在铺设阳光木栈道与海域…');
     this.rider = createInitialRiderState(this.trackSeed, this.bikeType, this.getActiveTheme());
     this.rebuildWorld(this.trackSeed);
     this.syncPlayerVisual(0.016);
@@ -884,6 +945,8 @@ export class PelicycleEngine {
     this.lastTimestamp = performance.now();
     this.scheduleNextFrame();
     this.pushHudSnapshot(true);
+    this.callbacks.onInitProgress?.(100, '准备就绪，迎着海风出发！');
+    this.callbacks.onReady?.();
   }
 
   public setCustomization(bikeHex: string, trailHex: string) {
@@ -894,7 +957,7 @@ export class PelicycleEngine {
   }
 
   public setEquippedHat(hat: PelicanHatId) {
-    const unlocked = getUnlockedHats(this.achievementProgress);
+    const unlocked = mergeUnlockedHats(this.achievementProgress, this.dailyQuestState);
     if (!unlocked.includes(hat)) return;
     this.equippedHat = hat;
     this.playerRig.setHat(hat);
@@ -907,7 +970,7 @@ export class PelicycleEngine {
   }
 
   public setEquippedAccessory(acc: PelicanAccessoryId) {
-    const unlocked = getUnlockedAccessories(this.achievementProgress);
+    const unlocked = mergeUnlockedAccessories(this.achievementProgress, this.dailyQuestState);
     if (!unlocked.includes(acc)) return;
     this.equippedAccessory = acc;
     this.playerRig.setAccessory(acc);
@@ -917,6 +980,35 @@ export class PelicycleEngine {
       // Ignore
     }
     this.pushHudSnapshot(true);
+  }
+
+  public claimDailyQuest(questId: string): DailyQuestReward | null {
+    const res = claimDailyQuestReward(this.dailyQuestState, questId);
+    if (!res.claimedReward) return null;
+    this.dailyQuestState = res.nextState;
+    saveDailyQuestState(this.dailyQuestState);
+    this.sound.playAchievement();
+    // Auto-equip the freshly claimed limited outfit so player immediately sees it in 3D!
+    if (res.claimedReward.kind === 'hat') {
+      this.setEquippedHat(res.claimedReward.id);
+    } else {
+      this.setEquippedAccessory(res.claimedReward.id);
+    }
+    return res.claimedReward;
+  }
+
+  public claimDailyBonus(): DailyQuestReward | null {
+    const res = claimDailyAllClearBonus(this.dailyQuestState);
+    if (!res.claimedReward) return null;
+    this.dailyQuestState = res.nextState;
+    saveDailyQuestState(this.dailyQuestState);
+    this.sound.playAchievement();
+    if (res.claimedReward.kind === 'hat') {
+      this.setEquippedHat(res.claimedReward.id);
+    } else {
+      this.setEquippedAccessory(res.claimedReward.id);
+    }
+    return res.claimedReward;
   }
 
   public triggerSuddenWeatherEvent(kind: SuddenWeatherEventKind, windDir: -1 | 1 = 1) {
@@ -1170,6 +1262,10 @@ export class PelicycleEngine {
   }
 
   public startSoloRide() {
+    this.spectating = false;
+    this.spectateTargetId = null;
+    this.playerRig.root.visible = true;
+    this.playerRibbon.mesh.visible = true;
     this.mode = 'solo';
     this.trackSeed = Math.floor(1000 + Math.random() * 900000);
     this.raceGoal = DEFAULT_RACE_GOAL;
@@ -1179,10 +1275,18 @@ export class PelicycleEngine {
   }
 
   public openLobby() {
+    this.spectating = false;
+    this.spectateTargetId = null;
+    this.playerRig.root.visible = true;
+    this.playerRibbon.mesh.visible = true;
     this.setPhase('lobby');
   }
 
   public returnToTitle() {
+    this.spectating = false;
+    this.spectateTargetId = null;
+    this.playerRig.root.visible = true;
+    this.playerRibbon.mesh.visible = true;
     this.mode = 'solo';
     this.clearRivals();
     this.resetRunState();
@@ -1190,6 +1294,10 @@ export class PelicycleEngine {
   }
 
   public enterMultiplayerCountdown(trackSeed: number, raceGoal: number, countdown: number, startX?: number) {
+    this.spectating = false;
+    this.spectateTargetId = null;
+    this.playerRig.root.visible = true;
+    this.playerRibbon.mesh.visible = true;
     this.mode = 'multiplayer';
     this.trackSeed = trackSeed;
     this.raceGoal = raceGoal;
@@ -1199,6 +1307,84 @@ export class PelicycleEngine {
     this.buildFinishArch();
     this.setPhase('countdown');
     this.sound.playCountdown(false);
+  }
+
+  public enterSpectatorMode(
+    trackSeed: number,
+    raceGoal: number,
+    status: 'countdown' | 'racing',
+    countdown = 0
+  ) {
+    const seedChanged = !this.spectating || this.trackSeed !== trackSeed || this.raceGoal !== raceGoal;
+    this.mode = 'multiplayer';
+    this.spectating = true;
+    this.trackSeed = trackSeed;
+    this.raceGoal = raceGoal;
+    this.countdownValue = countdown;
+    this.playerRig.root.visible = false;
+    this.playerRibbon.mesh.visible = false;
+    if (seedChanged) {
+      this.applyWeatherLighting(this.currentWeatherLighting, true);
+      this.resetRunState();
+      this.playerRig.root.visible = false;
+      this.playerRibbon.mesh.visible = false;
+      this.buildFinishArch();
+    }
+    const focus = this.getSpectateFocus();
+    if (focus) {
+      this.ensureChunksAround(focus.z, Infinity);
+    }
+    this.setPhase(status === 'countdown' ? 'countdown' : 'playing');
+    this.pushHudSnapshot(true);
+  }
+
+  public setSpectateTarget(playerId: string | null) {
+    this.spectateTargetId = playerId;
+    if (this.spectating) {
+      const focus = this.getSpectateFocus();
+      if (focus) {
+        this.ensureChunksAround(focus.z, Infinity);
+      }
+      this.pushHudSnapshot(true);
+    }
+  }
+
+  public isSpectating(): boolean {
+    return this.spectating;
+  }
+
+  public getCameraMode(): CameraModeId {
+    return this.cameraMode;
+  }
+
+  public setCameraMode(mode: CameraModeId) {
+    if (this.cameraMode === mode) return;
+    this.cameraMode = mode;
+    saveCameraMode(mode);
+    if (!this.spectating) {
+      const hideInFp =
+        mode === 'firstperson' && (this.phase === 'playing' || this.phase === 'countdown');
+      this.playerRig.root.visible = !hideInFp;
+    }
+    this.pushHudSnapshot(true);
+  }
+
+  public cycleCameraMode(): CameraModeId {
+    const next = getNextCameraMode(this.cameraMode);
+    this.setCameraMode(next);
+    return next;
+  }
+
+  private getSpectateFocus(): { id: string; x: number; z: number; y: number } | null {
+    const roster = buildSpectatorRoster(this.rivalSnapshots, this.raceGoal);
+    const target = resolveSpectatorTarget(roster, this.spectateTargetId);
+    if (!target) return null;
+    this.spectateTargetId = target.id;
+    const vis = this.rivalVisuals.get(target.id);
+    if (vis) {
+      return { id: target.id, x: vis.smoothX, z: vis.smoothZ, y: vis.smoothY };
+    }
+    return { id: target.id, x: target.x, z: target.z, y: target.y };
   }
 
   public updateMultiplayerCountdown(countdown: number) {
@@ -1211,13 +1397,162 @@ export class PelicycleEngine {
     this.countdownValue = 0;
     this.sound.playCountdown(true);
     this.setPhase('playing');
+    this.captureReplayFrame(true, 0);
   }
 
   public finishMultiplayerRace() {
+    this.captureReplayFrame(true, 0);
     if (this.phase !== 'gameover') {
       this.setPhase('gameover');
-      this.sound.playFinish(true);
+      this.sound.playFinish(this.spectating ? true : this.rider.finished);
+    } else {
+      this.pushHudSnapshot(true);
     }
+  }
+
+  private captureReplayFrame(force = false, dt = 0) {
+    if (this.mode !== 'multiplayer') return;
+    this.replaySampleAccum += dt;
+    if (!force && this.replaySampleAccum < 0.22) return;
+    this.replaySampleAccum = 0;
+
+    const MAX_REPLAY_FRAMES = 600;
+    if (!force && this.replayFrames.length >= MAX_REPLAY_FRAMES) return;
+
+    const riders: ReplayRiderSample[] = [];
+    if (!this.spectating) {
+      riders.push({
+        id: '__local__',
+        x: this.rider.x,
+        z: this.rider.z,
+        y: this.rider.y,
+        speed: this.rider.speed,
+        fish: this.rider.fishCount,
+        alive: this.rider.alive,
+        dnf: this.rider.dnf,
+        finished: this.rider.finished,
+        finishTime: this.rider.finishTime,
+      });
+      if (!this.replayRidersMeta.has('__local__')) {
+        this.replayRidersMeta.set('__local__', {
+          id: '__local__',
+          name: '你',
+          color: '#f46b55',
+          isLocal: true,
+          isBot: false,
+        });
+      }
+    }
+
+    for (const r of this.rivalSnapshots) {
+      riders.push({
+        id: r.id,
+        x: r.x,
+        z: r.z,
+        y: r.y,
+        speed: r.speed,
+        fish: r.fish,
+        alive: r.alive,
+        dnf: Boolean(r.dnf || !r.alive),
+        finished: r.finished,
+        finishTime: r.finishTime,
+      });
+      this.replayRidersMeta.set(r.id, {
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        isLocal: false,
+        isBot: r.isBot,
+      });
+    }
+
+    if (riders.length === 0) return;
+
+    const lastT =
+      this.replayFrames.length > 0
+        ? this.replayFrames[this.replayFrames.length - 1].t
+        : -1;
+    const t = Math.max(this.replayElapsed, lastT < 0 ? 0 : lastT + (force ? 0.05 : 0.01));
+    const frame: ReplayFrame = { t, riders };
+
+    if (this.replayFrames.length >= MAX_REPLAY_FRAMES) {
+      this.replayFrames[this.replayFrames.length - 1] = frame;
+    } else {
+      this.replayFrames.push(frame);
+    }
+  }
+
+  public getMultiplayerReplayRecording(
+    localName: string,
+    localColor: string
+  ): RaceReplayRecording {
+    const activeTheme = this.getActiveTheme();
+
+    if (this.replayFrames.length >= 3) {
+      const metaMap = new Map<string, ReplayRiderMeta>();
+      for (const meta of this.replayRidersMeta.values()) {
+        if (meta.id === '__local__') {
+          metaMap.set('__local__', {
+            id: '__local__',
+            name: `${localName} (你)`,
+            color: localColor,
+            isLocal: true,
+            isBot: false,
+          });
+        } else {
+          metaMap.set(meta.id, { ...meta });
+        }
+      }
+      for (const r of this.rivalSnapshots) {
+        if (!metaMap.has(r.id)) {
+          metaMap.set(r.id, {
+            id: r.id,
+            name: r.name,
+            color: r.color,
+            isLocal: false,
+            isBot: r.isBot,
+          });
+        }
+      }
+      const duration = Math.max(
+        1.2,
+        this.replayFrames[this.replayFrames.length - 1].t
+      );
+      return {
+        trackSeed: this.trackSeed,
+        trackTheme: activeTheme,
+        raceGoal: this.raceGoal,
+        duration,
+        riders: Array.from(metaMap.values()),
+        frames: this.replayFrames.map((f) => ({
+          t: f.t,
+          riders: f.riders.map((s) => ({ ...s })),
+        })),
+      };
+    }
+
+    return buildReplayRecordingFromTrails({
+      trackSeed: this.trackSeed,
+      trackTheme: activeTheme,
+      raceGoal: this.raceGoal,
+      elapsedTime: Math.max(this.replayElapsed, this.rider.elapsedTime, 4),
+      spectating: this.spectating,
+      localRider: {
+        name: `${localName} (你)`,
+        color: localColor,
+        z: this.rider.z,
+        x: this.rider.x,
+        y: this.rider.y,
+        speed: this.rider.speed,
+        fish: this.rider.fishCount,
+        alive: this.rider.alive,
+        dnf: this.rider.dnf,
+        finished: this.rider.finished,
+        finishTime: this.rider.finishTime,
+        trail: this.trail,
+      },
+      rivals: this.rivalSnapshots,
+    });
   }
 
   public setRivals(rivals: RivalSnapshot[]) {
@@ -1272,6 +1607,29 @@ export class PelicycleEngine {
     }
   }
 
+  public setTouchSteer(dir: 'left' | 'right', active: boolean) {
+    if (active) {
+      this.sound.unlock();
+    }
+    if (dir === 'left') {
+      this.touchSteerLeft = active && this.phase === 'playing';
+    } else {
+      this.touchSteerRight = active && this.phase === 'playing';
+    }
+  }
+
+  public setTouchJump(active: boolean) {
+    if (active) {
+      this.sound.unlock();
+      if (this.phase === 'playing') {
+        this.jumpQueued = true;
+        this.jumpHeld = true;
+      }
+    } else {
+      this.jumpHeld = false;
+    }
+  }
+
   public triggerJump() {
     if (this.phase === 'playing') {
       this.jumpQueued = true;
@@ -1298,10 +1656,13 @@ export class PelicycleEngine {
 
   private clearHeldInputs() {
     this.keys.clear();
+    this.touchSteerLeft = false;
+    this.touchSteerRight = false;
     this.jumpQueued = false;
     this.jumpHeld = false;
     this.skillQueued = false;
     this.pointerActive = false;
+    this.activePointerId = null;
     this.pointerSteerVel = 0;
   }
 
@@ -1332,11 +1693,20 @@ export class PelicycleEngine {
     this.trail = [
       { x: this.rider.x, z: 0, y: 0, speed: this.rider.speed, t: 0 },
     ];
+    this.replayFrames = [];
+    this.replaySampleAccum = 0;
+    this.replayElapsed = 0;
+    this.replayRidersMeta.clear();
+    this.dailyLastDistanceInt = 0;
+    this.dailyLastFish = 0;
+    this.dailyLastRampJumps = 0;
+    this.dailyLastGapsCleared = 0;
     this.delayedStamina = 100;
     this.levelBanner = null;
     this.calloutBanner = null;
     this.hitstopTimer = 0;
     this.cameraTrauma = 0;
+    this.engineOffTrackWatchdog = 0;
     this.squashX = 1;
     this.squashY = 1;
     this.currentWingSpread = 0;
@@ -1366,6 +1736,29 @@ export class PelicycleEngine {
     const deckY = getTrackElevation(0, this.trackSeed, activeTheme);
     this.camPos.set(this.rider.x, deckY + 5.1, 6.9);
     this.camLook.set(this.rider.x, deckY + 1.5, -18);
+  }
+
+  /**
+   * Explicitly resets the rider to the nearest safe boardwalk centerline point
+   * (skipping any open gap) with brief recovery invulnerability.
+   */
+  public recoverRiderToNearestTrackPoint() {
+    const theme = this.getActiveTheme();
+    const safePt = findNearestSafeTrackPoint(this.rider.z, this.trackSeed, theme);
+    this.rider.z = safePt.z;
+    this.rider.x = safePt.x;
+    this.rider.y = 0.42;
+    this.rider.vy = 2.6;
+    this.rider.vx = 0;
+    this.rider.lean = 0;
+    this.rider.steerAngle = 0;
+    this.rider.fallingInGap = false;
+    this.rider.grounded = false;
+    this.rider.offTrackTimer = 0;
+    this.rider.speed = Math.max(8.5, this.rider.speed * 0.56);
+    this.rider.hitFlashTimer = 0.45;
+    this.rider.invulnTimer = 1.2;
+    this.engineOffTrackWatchdog = 0;
   }
 
   private rebuildWorld(seed: number) {
@@ -2271,9 +2664,12 @@ export class PelicycleEngine {
   private updateAmbientWorld(dt: number) {
     this.ambientClock += dt;
     const theme = this.getActiveTheme();
-    const playerSceneZ = -this.rider.z;
-    const playerSceneX = this.rider.x;
-    const deckY = getTrackElevation(this.rider.z, this.trackSeed, theme);
+    const specFocus = this.spectating ? this.getSpectateFocus() : null;
+    const focusZ = specFocus ? specFocus.z : this.rider.z;
+    const focusX = specFocus ? specFocus.x : this.rider.x;
+    const playerSceneZ = -focusZ;
+    const playerSceneX = focusX;
+    const deckY = getTrackElevation(focusZ, this.trackSeed, theme);
 
     // Advance dynamic weather cycle (auto-cycles sunny -> rainy -> sunset -> sunny while playing)
     const prevTarget = this.weatherState.target;
@@ -2513,6 +2909,10 @@ export class PelicycleEngine {
     const deckY = getTrackElevation(this.rider.z, this.trackSeed, theme);
 
     if (this.phase === 'title' || this.phase === 'lobby') {
+      // Ensure local hero pelican is always visible in title/lobby preview
+      if (!this.spectating && !this.playerRig.root.visible) {
+        this.playerRig.root.visible = true;
+      }
       // Live World Camera Tour / gentle orbital glide behind our ready pelican
       const sway = Math.sin(this.ambientClock * 0.45) * 2.1;
       const targetPosX = this.rider.x + sway;
@@ -2532,17 +2932,76 @@ export class PelicycleEngine {
       return;
     }
 
-    // Iconic elevated Pelicycle chase camera — tracks vertical flight smoothly so Aero Glider stays framed!
-    const aheadX = getTrackCenterX(this.rider.z + 18, this.trackSeed, theme);
-    const airborneY = Math.max(0, this.rider.y);
-    const desiredX = this.rider.x * 0.8 + aheadX * 0.2;
-    const desiredY = deckY + 5.15 + airborneY * 0.82;
-    const desiredZ = -this.rider.z + 6.9 + Math.min(1.6, airborneY * 0.55);
+    // Spectator Mode camera supports all 4 perspectives (chase, topdown, firstperson, side) on the locked racer!
+    if (this.spectating) {
+      const focus = this.getSpectateFocus();
+      const targetZ = focus ? focus.z : this.rider.z;
+      const targetX = focus ? focus.x : this.rider.x;
+      const targetY = focus ? Math.max(0, focus.y) : 0;
+      const focusDeckY = getTrackElevation(targetZ, this.trackSeed, theme);
+      const aheadX = getTrackCenterX(targetZ + 18, this.trackSeed, theme);
 
-    const posDamp = 1 - Math.exp(-9.5 * dt);
-    this.camPos.x += (desiredX - this.camPos.x) * posDamp;
-    this.camPos.y += (desiredY - this.camPos.y) * posDamp;
-    this.camPos.z += (desiredZ - this.camPos.z) * posDamp;
+      const rig = computeCameraRigTarget(this.cameraMode, {
+        targetX,
+        targetZ,
+        targetY,
+        deckY: focusDeckY,
+        aheadX,
+        lean: 0,
+        spectating: true,
+      });
+
+      // Snap cleanly when switching between widely separated racers so camera doesn't clip through ocean
+      if (Math.abs(rig.posZ - this.camPos.z) > 45) {
+        this.camPos.set(rig.posX, rig.posY, rig.posZ);
+        this.camLook.set(rig.lookX, rig.lookY, rig.lookZ);
+      } else {
+        const posDamp = 1 - Math.exp(-rig.posDampSpeed * dt);
+        this.camPos.x += (rig.posX - this.camPos.x) * posDamp;
+        this.camPos.y += (rig.posY - this.camPos.y) * posDamp;
+        this.camPos.z += (rig.posZ - this.camPos.z) * posDamp;
+        const lookDamp = 1 - Math.exp(-rig.lookDampSpeed * dt);
+        this.camLook.x += (rig.lookX - this.camLook.x) * lookDamp;
+        this.camLook.y += (rig.lookY - this.camLook.y) * lookDamp;
+        this.camLook.z += (rig.lookZ - this.camLook.z) * lookDamp;
+      }
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      if (rig.rollRadians !== 0) {
+        this.camera.rotation.z += rig.rollRadians;
+      }
+      const fovDamp = 1 - Math.exp(-6 * dt);
+      if (Math.abs(rig.baseFov - this.camera.fov) > 0.05) {
+        this.camera.fov += (rig.baseFov - this.camera.fov) * fovDamp;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    // Active Riding Camera (Chase / Top-Down Overhead / First-Person POV / Dynamic Side-Rear)
+    const aheadX = getTrackCenterX(this.rider.z + 18, this.trackSeed, theme);
+    const rig = computeCameraRigTarget(this.cameraMode, {
+      targetX: this.rider.x,
+      targetZ: this.rider.z,
+      targetY: this.rider.y,
+      deckY,
+      aheadX,
+      lean: this.rider.lean,
+      spectating: false,
+    });
+
+    // Keep local pelican visible except when seated inside First-Person POV during active riding
+    const shouldShowLocalRider =
+      !(rig.hideLocalRider && (this.phase === 'playing' || this.phase === 'countdown'));
+    if (this.playerRig.root.visible !== shouldShowLocalRider) {
+      this.playerRig.root.visible = shouldShowLocalRider;
+    }
+
+    const posDamp = 1 - Math.exp(-rig.posDampSpeed * dt);
+    this.camPos.x += (rig.posX - this.camPos.x) * posDamp;
+    this.camPos.y += (rig.posY - this.camPos.y) * posDamp;
+    this.camPos.z += (rig.posZ - this.camPos.z) * posDamp;
 
     const skillKind = getBikePreset(this.rider.bikeType).skillKind;
     const nitroActive = this.rider.skillTimer > 0 && skillKind === 'nitro';
@@ -2551,39 +3010,41 @@ export class PelicycleEngine {
       : 0;
 
     // Trauma shake on obstacle bonk + continuous high-speed Nitro rumble + hitstun stagger wobble
+    // Scaled gently in top-down mode so overhead view remains steady and legible
+    const shakeScale = this.cameraMode === 'topdown' ? 0.5 : 1.0;
     let shakeX = 0;
     let shakeY = 0;
     let rollShake = 0;
     if (this.cameraTrauma > 0) {
       this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 2.2);
       const sq = this.cameraTrauma * this.cameraTrauma;
-      shakeX += (Math.random() - 0.5) * 0.62 * sq;
-      shakeY += (Math.random() - 0.5) * 0.5 * sq;
-      rollShake += (Math.random() - 0.5) * 0.045 * sq;
+      shakeX += (Math.random() - 0.5) * 0.62 * sq * shakeScale;
+      shakeY += (Math.random() - 0.5) * 0.5 * sq * shakeScale;
+      rollShake += (Math.random() - 0.5) * 0.045 * sq * shakeScale;
     }
     if (nitroActive) {
       const t = this.ambientClock * 48;
-      shakeX += (Math.sin(t * 1.13) * 0.09 + (Math.random() - 0.5) * 0.14) * nitroIntensity;
-      shakeY += (Math.cos(t * 1.47) * 0.075 + (Math.random() - 0.5) * 0.11) * nitroIntensity;
-      rollShake += Math.sin(t * 0.92) * 0.016 * nitroIntensity;
+      shakeX += (Math.sin(t * 1.13) * 0.09 + (Math.random() - 0.5) * 0.14) * nitroIntensity * shakeScale;
+      shakeY += (Math.cos(t * 1.47) * 0.075 + (Math.random() - 0.5) * 0.11) * nitroIntensity * shakeScale;
+      rollShake += Math.sin(t * 0.92) * 0.016 * nitroIntensity * shakeScale;
     }
     if (this.rider.staggerTimer > 0) {
-      const wobble = Math.sin(this.ambientClock * 26) * 0.022 * Math.min(1, this.rider.staggerTimer * 2);
+      const wobble =
+        Math.sin(this.ambientClock * 26) * 0.022 * Math.min(1, this.rider.staggerTimer * 2) * shakeScale;
       rollShake += wobble;
     }
 
     this.camera.position.set(this.camPos.x + shakeX, this.camPos.y + shakeY, this.camPos.z);
 
-    const lookX = this.rider.x * 0.55 + aheadX * 0.45;
-    const lookY = deckY + 1.55 + airborneY * 0.52;
-    const lookZ = -this.rider.z - 20;
-    const lookDamp = 1 - Math.exp(-11 * dt);
-    this.camLook.x += (lookX - this.camLook.x) * lookDamp;
-    this.camLook.y += (lookY - this.camLook.y) * lookDamp;
-    this.camLook.z += (lookZ - this.camLook.z) * lookDamp;
+    const lookDamp = 1 - Math.exp(-rig.lookDampSpeed * dt);
+    this.camLook.x += (rig.lookX - this.camLook.x) * lookDamp;
+    this.camLook.y += (rig.lookY - this.camLook.y) * lookDamp;
+    this.camLook.z += (rig.lookZ - this.camLook.z) * lookDamp;
     this.camera.lookAt(this.camLook);
-    if (rollShake !== 0) {
-      this.camera.rotation.z += rollShake;
+
+    const totalRoll = rig.rollRadians + rollShake;
+    if (totalRoll !== 0) {
+      this.camera.rotation.z += totalRoll;
     }
 
     // Dynamic FOV kick during boost, Nitro jet or Aero Instant Takeoff
@@ -2595,8 +3056,12 @@ export class PelicycleEngine {
             ? 5
             : 2
         : 0;
+    const fovSpeedScale = this.cameraMode === 'topdown' ? 0.35 : 0.65;
     const targetFov =
-      55 + Math.max(0, this.rider.speed - 14.5) * 0.65 + (this.rider.boostTimer > 0 ? 6 : 0) + skillFovBoost;
+      rig.baseFov +
+      Math.max(0, this.rider.speed - 14.5) * fovSpeedScale +
+      (this.rider.boostTimer > 0 ? 5 : 0) +
+      skillFovBoost * (this.cameraMode === 'topdown' ? 0.45 : 1);
     if (Math.abs(targetFov - this.camera.fov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-6.5 * dt));
       this.camera.updateProjectionMatrix();
@@ -2605,6 +3070,18 @@ export class PelicycleEngine {
 
   private stepSimulation(dt: number) {
     if (this.phase !== 'playing') return;
+
+    if (this.spectating) {
+      if (this.mode === 'multiplayer') {
+        this.replayElapsed += dt;
+        this.captureReplayFrame(false, dt);
+      }
+      const focus = this.getSpectateFocus();
+      if (focus) {
+        this.ensureChunksAround(focus.z, 3);
+      }
+      return;
+    }
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
@@ -2662,8 +3139,8 @@ export class PelicycleEngine {
     }
 
     const input: ControlInput = {
-      left: this.keys.has('ArrowLeft') || this.keys.has('KeyA'),
-      right: this.keys.has('ArrowRight') || this.keys.has('KeyD'),
+      left: this.keys.has('ArrowLeft') || this.keys.has('KeyA') || this.touchSteerLeft,
+      right: this.keys.has('ArrowRight') || this.keys.has('KeyD') || this.touchSteerRight,
       pointerSteer: this.pointerActive ? this.pointerSteerVel : null,
       jumpPressed: this.jumpQueued,
       jumpHeld: this.jumpHeld || this.keys.has('Space') || this.keys.has('ArrowUp') || this.keys.has('KeyW'),
@@ -2690,7 +3167,7 @@ export class PelicycleEngine {
     const deckY = getTrackElevation(this.rider.z, this.trackSeed, theme);
 
     if (events.skillActivated) {
-      this.sound.playSkillActivation(events.skillActivated);
+      this.sound.playSkillActivation(events.skillActivated, this.rider.speed, this.rider.combo);
       this.squashX = 0.8;
       this.squashY = 1.24;
       if (events.skillActivated === 'nitro') {
@@ -2730,15 +3207,32 @@ export class PelicycleEngine {
     }
 
     if (events.jumped) {
-      this.sound.playJump();
+      this.sound.playDynamicJump({
+        takeoffVy: events.jumpTakeoffVy || 11.4,
+        speed: this.rider.speed,
+        isRampLaunch: false,
+        theme,
+      });
       this.squashX = 0.84;
       this.squashY = 1.2;
       this.spawnParticles(this.rider.x, deckY + 0.15, -this.rider.z, 7, 0xfff8e2, 4.0);
     }
 
     if (events.landed) {
+      this.sound.playDynamicLanding({
+        impactSpeed: events.landingImpactSpeed || 7.5,
+        airTime: events.landingAirTime || 0.4,
+        smooth: events.smoothLanding,
+        speed: this.rider.speed,
+        theme,
+      });
       if (events.smoothLanding) {
-        this.sound.playSmoothBoost();
+        this.sound.playDynamicBoost({
+          kind: 'smooth',
+          speed: this.rider.speed,
+          combo: this.rider.combo,
+          theme,
+        });
         this.calloutBanner = {
           kind: 'smooth',
           title: 'Smooth!',
@@ -2747,7 +3241,6 @@ export class PelicycleEngine {
         };
         this.spawnParticles(this.rider.x, deckY + 0.22, -this.rider.z, 12, 0xffe066, 5.8);
       } else {
-        this.sound.playLand();
         this.spawnParticles(this.rider.x, deckY + 0.12, -this.rider.z, 6, 0xfff3d6, 3.4);
       }
       this.squashX = 1.22;
@@ -2764,7 +3257,20 @@ export class PelicycleEngine {
     }
 
     if (events.boosted) {
-      this.sound.playBoost();
+      if (events.rampLaunched) {
+        this.sound.playDynamicJump({
+          takeoffVy: events.jumpTakeoffVy || 10.2,
+          speed: this.rider.speed,
+          isRampLaunch: true,
+          theme,
+        });
+      }
+      this.sound.playDynamicBoost({
+        kind: 'ramp',
+        speed: this.rider.speed,
+        combo: this.rider.combo,
+        theme,
+      });
       this.squashX = 0.82;
       this.squashY = 1.22;
       this.calloutBanner = {
@@ -2777,7 +3283,12 @@ export class PelicycleEngine {
     }
 
     if (events.goldenTriggered) {
-      this.sound.playGoldenFever();
+      this.sound.playDynamicBoost({
+        kind: 'golden',
+        speed: this.rider.speed,
+        combo: this.rider.combo,
+        theme,
+      });
       this.calloutBanner = {
         kind: 'golden',
         title: 'Golden!',
@@ -2788,14 +3299,25 @@ export class PelicycleEngine {
     }
 
     if (events.smashedHazard) {
-      this.sound.playGapClear();
+      this.sound.playDynamicCollision({
+        kind: 'smash',
+        impactSpeed: events.collisionSpeed || this.rider.speed,
+        fishBouncedOut: false,
+        theme,
+      });
       this.cameraTrauma = Math.max(this.cameraTrauma, 0.45);
       this.knockHazardVisual(events.smashedHazard.id, 1.35);
       this.spawnParticles(this.rider.x, deckY + 0.7, -this.rider.z, 16, 0xffd74a, 7.8);
     }
 
     if (events.hitHazard) {
-      this.sound.playHit();
+      const collisionKind = events.hitHazard.kind === 'ramp' ? 'barricade' : events.hitHazard.kind;
+      this.sound.playDynamicCollision({
+        kind: collisionKind,
+        impactSpeed: events.collisionSpeed || this.rider.speed,
+        fishBouncedOut: events.fishBouncedOut,
+        theme,
+      });
       this.hitstopTimer = events.hitHazard.kind === 'tourist' ? 0.06 : 0.045;
       this.cameraTrauma = Math.max(this.cameraTrauma, events.hitHazard.kind === 'tourist' ? 0.92 : 0.8);
       this.spawnParticles(this.rider.x, deckY + 0.6, -this.rider.z, 16, 0xff6b52, 6.5);
@@ -2835,9 +3357,92 @@ export class PelicycleEngine {
     }
 
     if (events.fellInGap) {
-      this.sound.playHit();
+      this.sound.playDynamicCollision({
+        kind: 'gap',
+        impactSpeed: events.collisionSpeed || this.rider.speed,
+        fishBouncedOut: false,
+        theme,
+      });
       this.cameraTrauma = 0.8;
       this.spawnParticles(this.rider.x, deckY - 0.5, -this.rider.z, 18, 0xf4dfba, 6.8);
+    }
+
+    if (events.recoveredToTrack) {
+      const remainingRecoveries = Math.max(
+        0,
+        MAX_MP_OFF_TRACK_RECOVERIES - this.rider.offTrackRecoveries
+      );
+      this.sound.playDynamicCollision({
+        kind: 'recovery',
+        impactSpeed: events.collisionSpeed || this.rider.speed,
+        fishBouncedOut: false,
+        theme,
+      });
+      this.cameraTrauma = 0.72;
+      this.engineOffTrackWatchdog = 0;
+      this.spawnParticles(this.rider.x, deckY + 0.35, -this.rider.z, 22, 0x38bdf8, 7.0);
+      this.calloutBanner = {
+        kind: 'slam',
+        title: '回到赛道!',
+        subtitle:
+          remainingRecoveries > 0
+            ? `已重置至最近赛道点 · 剩余恢复 ${remainingRecoveries} 次`
+            : '已重置至最近赛道点 · 再次冲出将判 DNF',
+        expiresAt: nowMs + 1900,
+      };
+    } else if (events.fellOff) {
+      this.sound.playDynamicCollision({
+        kind: 'water',
+        impactSpeed: events.collisionSpeed || this.rider.speed,
+        fishBouncedOut: false,
+        theme,
+      });
+      this.cameraTrauma = 0.82;
+      this.spawnParticles(this.rider.x, deckY - 0.15, -this.rider.z, 22, 0x38bdf8, 7.2);
+    }
+
+    // Engine-level collision / off-track failsafe watchdog: guarantees a rider can NEVER get stuck off-track in multiplayer
+    if (this.mode === 'multiplayer' && this.rider.alive && !this.rider.finished) {
+      const safeCenter = getTrackCenterX(this.rider.z, this.trackSeed, theme);
+      const safeHalfW = getTrackWidth(this.rider.z, this.trackSeed, theme) * 0.5;
+      const takeoffActive =
+        this.rider.skillTimer > 0 && getBikePreset(this.rider.bikeType).skillKind === 'takeoff';
+      const invalidPos =
+        !Number.isFinite(this.rider.x) ||
+        !Number.isFinite(this.rider.y) ||
+        !Number.isFinite(this.rider.z);
+      const outsideTrack =
+        invalidPos ||
+        (!takeoffActive &&
+          (Math.abs(this.rider.x - safeCenter) > safeHalfW + 0.38 ||
+            this.rider.fallingInGap ||
+            this.rider.y < -0.35));
+
+      if (outsideTrack) {
+        this.engineOffTrackWatchdog += dt;
+        const limit =
+          this.rider.offTrackRecoveries >= MAX_MP_OFF_TRACK_RECOVERIES
+            ? OFF_TRACK_POST_RECOVERY_DNF_DELAY
+            : OFF_TRACK_DNF_TIMEOUT;
+        if (invalidPos || this.engineOffTrackWatchdog >= limit) {
+          this.rider.alive = false;
+          this.rider.dnf = true;
+          this.rider.failReason = 'dnf';
+          this.rider.speed = 0;
+          events.forcedDnf = true;
+        }
+      } else {
+        this.engineOffTrackWatchdog = 0;
+      }
+    }
+
+    if (events.forcedDnf) {
+      this.calloutBanner = {
+        kind: 'slam',
+        title: 'DNF · 未完赛',
+        subtitle: '脱离赛道超时，本场竞技已强制结束',
+        expiresAt: nowMs + 2800,
+      };
     }
 
     if (events.levelUp !== null && this.mode === 'solo') {
@@ -2963,6 +3568,40 @@ export class PelicycleEngine {
       }
     }
 
+    // Evaluate Daily Cycling Quests using live incremental deltas + track-filtered peaks
+    const curDistInt = Math.floor(this.rider.z);
+    const distDelta = Math.max(0, curDistInt - this.dailyLastDistanceInt);
+    const fishDelta = Math.max(0, this.rider.fishCount - this.dailyLastFish);
+    const rampDelta = Math.max(0, this.rider.rampJumps - this.dailyLastRampJumps);
+    const gapDelta = Math.max(0, this.rider.gapsCleared - this.dailyLastGapsCleared);
+    this.dailyLastDistanceInt = Math.max(this.dailyLastDistanceInt, curDistInt);
+    this.dailyLastFish = Math.max(this.dailyLastFish, this.rider.fishCount);
+    this.dailyLastRampJumps = Math.max(this.dailyLastRampJumps, this.rider.rampJumps);
+    this.dailyLastGapsCleared = Math.max(this.dailyLastGapsCleared, this.rider.gapsCleared);
+
+    const dailyEval = evaluateDailyQuestProgress(
+      this.dailyQuestState,
+      {
+        trackTheme: theme,
+        rampJumpsDelta: rampDelta,
+        fishDelta,
+        distanceDelta: distDelta,
+        gapsClearedDelta: gapDelta,
+        comboPeak: this.rider.maxComboReached,
+        maxSpeedKmhPeak: this.rider.maxSpeedReached * 3.6,
+      },
+      nowMs
+    );
+    if (dailyEval.changed) {
+      this.dailyQuestState = dailyEval.nextState;
+      saveDailyQuestState(this.dailyQuestState);
+      if (dailyEval.newlyCompleted.length > 0) {
+        this.achievementQueue.push(...dailyEval.newlyCompleted);
+        this.sound.playAchievement();
+        this.spawnConfetti(this.rider.x, deckY + 1.8, -this.rider.z, 20);
+      }
+    }
+
     // Delayed stamina ghost bar trails down smoothly
     if (this.delayedStamina > this.rider.stamina) {
       this.delayedStamina = Math.max(this.rider.stamina, this.delayedStamina - 22 * dt);
@@ -3014,21 +3653,33 @@ export class PelicycleEngine {
           lean: this.rider.lean,
           fish: this.rider.fishCount,
           alive: this.rider.alive,
+          dnf: this.rider.dnf,
           finished: this.rider.finished,
           finishTime: this.rider.finishTime,
           trailPoint: latestTrail
             ? { x: latestTrail.x, z: latestTrail.z, speed: latestTrail.speed }
             : undefined,
         },
-        events.reachedFinish
+        events.reachedFinish || !this.rider.alive || this.rider.dnf || events.recoveredToTrack
       );
     }
 
-    // Check solo defeat or multiplayer finish
-    if (!this.rider.alive) {
+    if (this.mode === 'multiplayer') {
+      this.replayElapsed = this.rider.elapsedTime;
+      this.captureReplayFrame(false, dt);
+    }
+
+    // Check solo/multiplayer defeat (including forced DNF) or multiplayer finish
+    if (!this.rider.alive || this.rider.dnf) {
+      if (this.mode === 'multiplayer') {
+        this.captureReplayFrame(true, 0);
+      }
       this.sound.playFinish(false);
       this.setPhase('gameover');
     } else if (events.reachedFinish) {
+      if (this.mode === 'multiplayer') {
+        this.captureReplayFrame(true, 0);
+      }
       this.sound.playFinish(true);
       this.setPhase('gameover');
     }
@@ -3051,65 +3702,98 @@ export class PelicycleEngine {
       this.activeAchievementToast = { toast: nextToast, expiresAt: now + 3600 };
     }
 
-    // Compute live rank in multiplayer
+    // Compute live rank in multiplayer (or locked spectator target metrics)
     let rank = 1;
     let totalRacers = 1;
+    let lockedSpectatorTarget: ReturnType<typeof resolveSpectatorTarget> = null;
     if (this.mode === 'multiplayer') {
-      const all = [
-        {
-          id: '__local__',
-          z: this.rider.z,
-          finished: this.rider.finished,
-          finishTime: this.rider.finishTime,
-        },
-        ...this.rivalSnapshots.map((r) => ({
-          id: r.id,
-          z: r.z,
-          finished: r.finished,
-          finishTime: r.finishTime,
-        })),
-      ];
-      const sorted = sortRaceRankings(all);
-      rank = sorted.findIndex((x) => x.id === '__local__') + 1;
-      totalRacers = sorted.length;
+      if (this.spectating) {
+        const roster = buildSpectatorRoster(this.rivalSnapshots, this.raceGoal);
+        lockedSpectatorTarget = resolveSpectatorTarget(roster, this.spectateTargetId);
+        if (lockedSpectatorTarget) {
+          this.spectateTargetId = lockedSpectatorTarget.id;
+          rank = lockedSpectatorTarget.rank;
+          totalRacers = lockedSpectatorTarget.totalRacers;
+        } else {
+          totalRacers = this.rivalSnapshots.length;
+        }
+      } else {
+        const all = [
+          {
+            id: '__local__',
+            z: this.rider.z,
+            alive: this.rider.alive,
+            dnf: this.rider.dnf,
+            finished: this.rider.finished,
+            finishTime: this.rider.finishTime,
+          },
+          ...this.rivalSnapshots.map((r) => ({
+            id: r.id,
+            z: r.z,
+            alive: r.alive,
+            dnf: r.dnf,
+            finished: r.finished,
+            finishTime: r.finishTime,
+          })),
+        ];
+        const sorted = sortRaceRankings(all);
+        rank = sorted.findIndex((x) => x.id === '__local__') + 1;
+        totalRacers = sorted.length;
+      }
     }
 
     const calloutVisible = this.calloutBanner !== null && now < this.calloutBanner.expiresAt;
-    const goldenActive = this.rider.goldenTimer > 0;
+    const goldenActive = !this.spectating && this.rider.goldenTimer > 0;
     const goldenProgress = goldenActive
       ? Math.round((this.rider.goldenTimer / GOLDEN_DURATION) * 100)
       : Math.round(this.rider.goldenGauge);
 
     const nitroActive =
-      this.rider.skillTimer > 0 && getBikePreset(this.rider.bikeType).skillKind === 'nitro';
-    const staggerActive = this.rider.staggerTimer > 0;
-    const slowActive = this.rider.slowTimer > 0;
+      !this.spectating &&
+      this.rider.skillTimer > 0 &&
+      getBikePreset(this.rider.bikeType).skillKind === 'nitro';
+    const staggerActive = !this.spectating && this.rider.staggerTimer > 0;
+    const slowActive = !this.spectating && this.rider.slowTimer > 0;
     document.body.dataset.nitro = nitroActive ? 'true' : 'false';
     document.body.dataset.stagger = staggerActive ? 'true' : 'false';
     document.body.dataset.suddenEvent = this.suddenEventState.activeKind;
+    document.body.dataset.spectating = this.spectating ? 'true' : 'false';
+    document.body.dataset.cameraMode = this.cameraMode;
 
-    const hudTrail =
-      this.phase === 'gameover' || this.trail.length <= 110
+    const hudTrail: TrailPoint[] = this.spectating
+      ? (lockedSpectatorTarget?.trail ?? []).map((pt, i) => ({
+          x: pt.x,
+          z: pt.z,
+          y: 0,
+          speed: pt.speed,
+          t: i,
+        }))
+      : this.phase === 'gameover' || this.trail.length <= 110
         ? this.trail
         : this.trail.slice(this.trail.length - 110);
+
+    const activePlayerPos = this.spectating && lockedSpectatorTarget
+      ? { x: lockedSpectatorTarget.x, z: lockedSpectatorTarget.z, speed: lockedSpectatorTarget.speed }
+      : { x: this.rider.x, z: this.rider.z, speed: this.rider.speed };
 
     this.callbacks.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
-      distance: Math.floor(this.rider.z),
+      distance: this.spectating && lockedSpectatorTarget ? Math.floor(lockedSpectatorTarget.z) : Math.floor(this.rider.z),
       bestDistance: this.bestDistance,
-      fish: this.rider.fishCount,
+      fish: this.spectating && lockedSpectatorTarget ? lockedSpectatorTarget.fish : this.rider.fishCount,
       stamina: Math.round(this.rider.stamina),
       delayedStamina: Math.round(this.delayedStamina),
       level: lv.level,
       progressDots: lv.progressDots,
-      speedKmh: Math.round(this.rider.speed * 3.6),
-      boostActive: this.rider.boostTimer > 0,
+      speedKmh: this.spectating && lockedSpectatorTarget ? lockedSpectatorTarget.speedKmh : Math.round(this.rider.speed * 3.6),
+      boostActive: !this.spectating && this.rider.boostTimer > 0,
       goldenActive,
       goldenProgress,
       combo: this.rider.combo,
       maxCombo: this.rider.maxComboReached,
       gapsCleared: this.rider.gapsCleared,
+      rampJumps: this.rider.rampJumps,
       raceGoal: this.raceGoal,
       rank,
       totalRacers,
@@ -3127,16 +3811,29 @@ export class PelicycleEngine {
         : null,
       activeAchievementToast: this.activeAchievementToast?.toast ?? null,
       achievementProgress: this.achievementProgress,
+      dailyQuestState: this.dailyQuestState,
       equippedHat: this.equippedHat,
-      unlockedHats: getUnlockedHats(this.achievementProgress),
+      unlockedHats: mergeUnlockedHats(this.achievementProgress, this.dailyQuestState),
       equippedAccessory: this.equippedAccessory,
-      unlockedAccessories: getUnlockedAccessories(this.achievementProgress),
+      unlockedAccessories: mergeUnlockedAccessories(
+        this.achievementProgress,
+        this.dailyQuestState
+      ),
       failReason: this.rider.failReason,
+      dnf: !this.spectating && this.rider.dnf,
+      isOffTrack: !this.spectating && (this.rider.offTrackTimer > 0.05 || this.engineOffTrackWatchdog > 0.05),
+      offTrackTimer: Number(Math.max(this.rider.offTrackTimer, this.engineOffTrackWatchdog).toFixed(2)),
+      offTrackDnfLimit:
+        this.rider.offTrackRecoveries >= MAX_MP_OFF_TRACK_RECOVERIES
+          ? OFF_TRACK_POST_RECOVERY_DNF_DELAY
+          : OFF_TRACK_DNF_TIMEOUT,
+      offTrackRecoveries: this.rider.offTrackRecoveries,
+      maxOffTrackRecoveries: MAX_MP_OFF_TRACK_RECOVERIES,
       finished: this.rider.finished,
       finishTime: this.rider.finishTime,
       elapsedTime: this.rider.elapsedTime,
       maxSpeedKmh: Math.round(this.rider.maxSpeedReached * 3.6),
-      playerPos: { x: this.rider.x, z: this.rider.z, speed: this.rider.speed },
+      playerPos: activePlayerPos,
       trail: hudTrail,
       rivals: this.rivalSnapshots,
       trackSeed: this.trackSeed,
@@ -3155,6 +3852,9 @@ export class PelicycleEngine {
       nitroActive,
       staggerActive,
       slowActive,
+      spectating: this.spectating,
+      spectateTargetId: this.spectateTargetId,
+      cameraMode: this.cameraMode,
     });
   }
 
@@ -3273,7 +3973,9 @@ export class PelicycleEngine {
   private onPointerDown = (e: PointerEvent) => {
     this.sound.unlock();
     if (this.phase !== 'playing') return;
+    if (this.activePointerId !== null) return;
     this.pointerActive = true;
+    this.activePointerId = e.pointerId;
     this.pointerLastX = e.clientX;
     this.pointerStartY = e.clientY;
     this.pointerSteerVel = 0;
@@ -3281,6 +3983,7 @@ export class PelicycleEngine {
 
   private onPointerMove = (e: PointerEvent) => {
     if (!this.pointerActive || this.phase !== 'playing') return;
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     const dx = e.clientX - this.pointerLastX;
     this.pointerLastX = e.clientX;
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
@@ -3294,8 +3997,10 @@ export class PelicycleEngine {
     }
   };
 
-  private onPointerUp = () => {
+  private onPointerUp = (e: PointerEvent) => {
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     this.pointerActive = false;
+    this.activePointerId = null;
     this.pointerSteerVel = 0;
   };
 

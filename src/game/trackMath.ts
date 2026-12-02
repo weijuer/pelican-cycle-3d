@@ -1,5 +1,5 @@
-import { getTrackTheme, type TrackThemeId } from './tracks';
-import type { BoardwalkGap, FishItem, HazardItem, HazardKind, LevelInfo, TrailPoint } from './types';
+import { getTrackTheme, type TrackThemeId } from './tracks.ts';
+import type { BoardwalkGap, FishItem, HazardItem, HazardKind, LevelInfo, TrailPoint } from './types.ts';
 
 export const BOARDWALK_BASE_WIDTH = 5.4;
 export const BOARDWALK_DECK_Y = 1.35;
@@ -626,16 +626,45 @@ export function computeTrailStats(trail: TrailPoint[]): TrailSummaryStats {
   };
 }
 
+/**
+ * Computes the nearest safe boardwalk centerline point for recovery when a rider
+ * jumps or drifts off the track. Automatically skips forward past any open gap.
+ */
+export function findNearestSafeTrackPoint(
+  z: number,
+  seed: number,
+  themeId: TrackThemeId = 'tropical'
+): { x: number; z: number } {
+  let safeZ = Math.max(0, Number.isFinite(z) ? z : 0);
+  const gap = getActiveGapAt(safeZ, seed, themeId);
+  if (gap) {
+    safeZ = gap.zEnd + 1.25;
+  } else {
+    // Also guard if sitting right on the leading lip of a gap
+    const seg = Math.floor(safeZ / SEGMENT_LENGTH);
+    const segGap = getSegmentGap(seg, seed, themeId);
+    if (segGap && safeZ >= segGap.zStart - 0.6 && safeZ <= segGap.zEnd + 0.4) {
+      safeZ = segGap.zEnd + 1.25;
+    }
+  }
+  const safeX = getTrackCenterX(safeZ, seed, themeId);
+  return { x: safeX, z: safeZ };
+}
+
 export interface RankableRacer {
   id: string;
   z: number;
   finished: boolean;
   finishTime: number | null;
+  alive?: boolean;
+  dnf?: boolean;
 }
 
 /**
- * Deterministic competitive ranking: finished players rank ahead of unfinished
- * players ordered by lowest finishTime; unfinished players rank by highest distance Z.
+ * Deterministic competitive ranking:
+ * 1) Finished players rank first ordered by lowest finishTime;
+ * 2) Active (alive & not DNF) racers rank ahead of eliminated/DNF racers;
+ * 3) Within each group, rank by highest distance Z.
  */
 export function sortRaceRankings<T extends RankableRacer>(racers: T[]): T[] {
   return [...racers].sort((a, b) => {
@@ -644,6 +673,47 @@ export function sortRaceRankings<T extends RankableRacer>(racers: T[]): T[] {
     }
     if (a.finished) return -1;
     if (b.finished) return 1;
+    const aAlive = a.alive !== false && !a.dnf;
+    const bAlive = b.alive !== false && !b.dnf;
+    if (aAlive !== bAlive) {
+      return aAlive ? -1 : 1;
+    }
     return b.z - a.z;
   });
 }
+
+/**
+ * Authoritative multiplayer room completion rule:
+ * Ends the race when every participant is finished/DNF, when all human players
+ * have finished or been marked DNF, or when the safety timeout is reached.
+ */
+export function shouldFinishMultiplayerRoom(
+  players: Array<{ isBot: boolean; finished: boolean; alive: boolean; dnf?: boolean }>,
+  elapsedSec: number
+): boolean {
+  if (elapsedSec > 180) return true;
+  if (players.length === 0) return true;
+
+  let allDone = true;
+  let anyHuman = false;
+  let allHumansDone = true;
+  let anyHumanEliminated = false;
+
+  for (const p of players) {
+    const eliminated = !p.alive || Boolean(p.dnf);
+    const done = p.finished || eliminated;
+    if (!done) allDone = false;
+    if (!p.isBot) {
+      anyHuman = true;
+      if (!done) allHumansDone = false;
+      if (eliminated && !p.finished) anyHumanEliminated = true;
+    }
+  }
+
+  if (allDone) return true;
+  if (anyHuman && allHumansDone && (anyHumanEliminated || elapsedSec > 3)) {
+    return true;
+  }
+  return false;
+}
+

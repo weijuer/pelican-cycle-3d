@@ -42,9 +42,151 @@ export const PelicanSvgIcon: React.FC<{ className?: string }> = ({ className = '
   </svg>
 );
 
+export const PelicanCrestBadgeSvg: React.FC<{
+  className?: string;
+  idPrefix?: string;
+  width?: number | string;
+  height?: number | string;
+}> = ({ className, idPrefix = 'crest', width, height }) => (
+  <svg
+    viewBox="0 0 104 104"
+    width={width}
+    height={height}
+    className={className}
+    aria-hidden="true"
+  >
+    <defs>
+      <linearGradient id={`${idPrefix}-emblemSky`} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#6be1f5" />
+        <stop offset="55%" stopColor="#fff2c2" />
+        <stop offset="100%" stopColor="#ffb76b" />
+      </linearGradient>
+      <linearGradient id={`${idPrefix}-emblemSea`} x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stopColor="#26c4db" />
+        <stop offset="100%" stopColor="#0e7d9b" />
+      </linearGradient>
+      <linearGradient id={`${idPrefix}-pelicanBeakGrad`} x1="0" y1="0" x2="1" y2="0.8">
+        <stop offset="0%" stopColor="#ffcf54" />
+        <stop offset="55%" stopColor="#ff9a2e" />
+        <stop offset="100%" stopColor="#f06824" />
+      </linearGradient>
+      <linearGradient id={`${idPrefix}-pelicanBodyGrad`} x1="0" y1="0" x2="0.2" y2="1">
+        <stop offset="0%" stopColor="#ffffff" />
+        <stop offset="72%" stopColor="#f4f9fd" />
+        <stop offset="100%" stopColor="#d7ebf7" />
+      </linearGradient>
+      <linearGradient id={`${idPrefix}-scarfGrad`} x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stopColor="#ff8a6b" />
+        <stop offset="100%" stopColor="#eb4d3d" />
+      </linearGradient>
+      <clipPath id={`${idPrefix}-emblemBadgeClip`}>
+        <circle cx="48" cy="52" r="41" />
+      </clipPath>
+    </defs>
+
+    {/* Outer cream medallion ring with crisp navy outline */}
+    <circle cx="48" cy="52" r="45.5" fill="#fffaf0" stroke="#25384a" strokeWidth="4.2" />
+
+    {/* Clipped coastal sky, golden sun, turquoise waves & wheel inside medallion */}
+    <g clipPath={`url(#${idPrefix}-emblemBadgeClip)`}>
+      <circle cx="48" cy="52" r="41" fill={`url(#${idPrefix}-emblemSky)`} />
+      <circle cx="67" cy="30" r="14" fill="#fff5b8" opacity="0.92" />
+      <circle cx="67" cy="30" r="9.5" fill="#ffcf52" />
+      <path d="M4 66 Q24 58 46 65 T94 61 L94 96 L4 96 Z" fill={`url(#${idPrefix}-emblemSea)`} />
+      <path
+        d="M6 68 Q26 60 48 67 T92 63"
+        fill="none"
+        stroke="#e8fcff"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+      />
+      <g transform="translate(48, 74)">
+        <circle cx="0" cy="0" r="23" fill="#fffaf0" stroke="#25384a" strokeWidth="3.6" />
+        <circle cx="0" cy="0" r="17.5" fill="none" stroke="#3aa7d6" strokeWidth="2.8" />
+        <g stroke="#69b8de" strokeWidth="1.6" strokeLinecap="round">
+          <line x1="0" y1="-16" x2="0" y2="16" />
+          <line x1="-16" y1="0" x2="16" y2="0" />
+          <line x1="-11.3" y1="-11.3" x2="11.3" y2="11.3" />
+          <line x1="-11.3" y1="11.3" x2="11.3" y2="-11.3" />
+        </g>
+        <circle cx="0" cy="0" r="5" fill="#ffb63d" stroke="#25384a" strokeWidth="2.2" />
+        <circle cx="-1.2" cy="-1.2" r="1.4" fill="#fff8d6" />
+      </g>
+      <path d="M10 38 H24" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" opacity="0.85" />
+      <path d="M13 46 H22" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
+    </g>
+
+    <circle cx="48" cy="52" r="41" fill="none" stroke="#25384a" strokeWidth="3" />
+
+    {/* Fluttering coral coastal scarf */}
+    <path
+      d="M36 48 C25 46, 15 48, 7 42 C11 52, 20 56, 33 55 Z"
+      fill={`url(#${idPrefix}-scarfGrad)`}
+      stroke="#25384a"
+      strokeWidth="2.8"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M27 52 C19 54, 13 58, 9 62 C17 62, 24 59, 32 56 Z"
+      fill="#f46b55"
+      stroke="#25384a"
+      strokeWidth="2.5"
+      strokeLinejoin="round"
+    />
+
+    {/* Hero Pelican silhouette */}
+    <path
+      d="M27 65 C24 54, 27 42, 34 32 C37 28, 34 22, 31 20 C36 19, 41 21, 43 24 C45 19, 49 17, 54 18 C61 19, 65 25, 64 32 C63 40, 56 46, 56 54 C56 60, 58 64, 55 68 C47 72, 34 71, 27 65 Z"
+      fill={`url(#${idPrefix}-pelicanBodyGrad)`}
+      stroke="#25384a"
+      strokeWidth="3.2"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M31 58 C35 51, 44 50, 49 55 C45 61, 36 63, 31 58 Z"
+      fill="#e1f1fb"
+      stroke="#25384a"
+      strokeWidth="2.3"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M34 49 Q45 53 56 48 Q56 54 45 56 Q34 55 34 49 Z"
+      fill="#f46b55"
+      stroke="#25384a"
+      strokeWidth="2.5"
+      strokeLinejoin="round"
+    />
+
+    {/* Signature golden pelican beak */}
+    <path
+      d="M61 25 L94 31 C96 31.5, 96 34.5, 93 36 C86 43, 71 45, 59 38 Z"
+      fill={`url(#${idPrefix}-pelicanBeakGrad)`}
+      stroke="#25384a"
+      strokeWidth="3.1"
+      strokeLinejoin="round"
+    />
+    <path d="M62 29 Q78 32 92 33" fill="none" stroke="#25384a" strokeWidth="2.1" strokeLinecap="round" />
+    <path d="M66 27.2 L84 30.2" fill="none" stroke="#fff3bf" strokeWidth="1.9" strokeLinecap="round" opacity="0.9" />
+
+    {/* Expressive aviator eye + rosy cheek */}
+    <circle cx="54.5" cy="27.5" r="3.6" fill="#25384a" />
+    <circle cx="55.6" cy="26.4" r="1.35" fill="#ffffff" />
+    <ellipse cx="49" cy="33.5" rx="3.4" ry="2" fill="#ff9885" opacity="0.65" />
+
+    {/* Nautical sparkle */}
+    <path
+      d="M15 16 L17 10 L19 16 L25 18 L19 20 L17 26 L15 20 L9 18 Z"
+      fill="#fff7d1"
+      stroke="#25384a"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const TitleEmblemSvg: React.FC<{ className?: string }> = ({ className = 'w-full max-w-[480px] h-auto' }) => (
   <svg
-    viewBox="0 0 540 142"
+    viewBox="0 0 540 144"
     className={className}
     role="img"
     aria-label="鹈鹕单车 PeliCycle"
@@ -52,8 +194,8 @@ export const TitleEmblemSvg: React.FC<{ className?: string }> = ({ className = '
     <defs>
       <linearGradient id="titleCreamPeach" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#fffdf6" />
-        <stop offset="58%" stopColor="#ffe4bf" />
-        <stop offset="100%" stopColor="#ff9f70" />
+        <stop offset="56%" stopColor="#ffe5c2" />
+        <stop offset="100%" stopColor="#ff9b6a" />
       </linearGradient>
       <linearGradient id="waveAccent" x1="0" y1="0" x2="1" y2="0">
         <stop offset="0%" stopColor="#0f95b5" />
@@ -64,48 +206,30 @@ export const TitleEmblemSvg: React.FC<{ className?: string }> = ({ className = '
 
     {/* Subtle coastal wave underline */}
     <path
-      d="M74 120 Q170 107 270 118 T466 116"
+      d="M84 124 Q182 111 282 121 T476 119"
       fill="none"
       stroke="url(#waveAccent)"
-      strokeWidth="7"
+      strokeWidth="6.5"
       strokeLinecap="round"
     />
     <path
-      d="M116 130 Q196 121 275 128 T424 126"
+      d="M126 133 Q208 124 286 131 T434 129"
       fill="none"
       stroke="#fff9ed"
-      strokeWidth="3.5"
+      strokeWidth="3.2"
       strokeLinecap="round"
       opacity="0.9"
     />
 
-    {/* Pelican-on-wheel crest emblem on left */}
-    <g transform="translate(52, 18)">
-      <circle cx="34" cy="56" r="22" fill="#fff9ef" stroke="#25384a" strokeWidth="4" />
-      <circle cx="34" cy="56" r="14" fill="none" stroke="#7c9be3" strokeWidth="3.5" />
-      <line x1="34" y1="38" x2="34" y2="74" stroke="#7c9be3" strokeWidth="2.2" />
-      <line x1="16" y1="56" x2="52" y2="56" stroke="#7c9be3" strokeWidth="2.2" />
-      <path
-        d="M16 46 C18 22, 30 12, 42 14 C48 15, 51 22, 46 29 C40 36, 36 42, 34 50 Z"
-        fill="#ffffff"
-        stroke="#25384a"
-        strokeWidth="3.5"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M44 17 L68 23 C63 32, 50 34, 41 28 Z"
-        fill="#f7962e"
-        stroke="#25384a"
-        strokeWidth="3.2"
-        strokeLinejoin="round"
-      />
-      <circle cx="38" cy="21" r="2.6" fill="#25384a" />
+    {/* Refined Sunlit Coastal Pelican-Rider Crest Emblem */}
+    <g transform="translate(36, 12)">
+      <PelicanCrestBadgeSvg width={104} height={104} idPrefix="title" />
     </g>
 
     {/* Main Chinese Title */}
     <text
-      x="144"
-      y="70"
+      x="148"
+      y="72"
       fill="url(#titleCreamPeach)"
       stroke="#25384a"
       strokeWidth="9"
@@ -121,8 +245,8 @@ export const TitleEmblemSvg: React.FC<{ className?: string }> = ({ className = '
 
     {/* Crisp English coastal lockup subtitle — fits cleanly inside 540px viewBox */}
     <text
-      x="146"
-      y="103"
+      x="150"
+      y="105"
       fill="#ffffff"
       stroke="#25384a"
       strokeWidth="5"

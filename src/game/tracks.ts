@@ -1,4 +1,4 @@
-import type { RgbColor } from './weather';
+import type { RgbColor } from './weather.ts';
 
 export type TrackThemeId = 'tropical' | 'volcano' | 'sakura' | 'glacier';
 

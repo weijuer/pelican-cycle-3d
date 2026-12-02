@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Copy, Check, Users, Plus, Trash2, ArrowLeft } from 'lucide-react';
+import { Copy, Check, Users, Plus, Trash2, ArrowLeft, Eye } from 'lucide-react';
 import {
   BIKE_COLORS,
   type BikeColorPreset,
@@ -21,6 +21,8 @@ interface MultiplayerModalProps {
   onCreateRoom: (raceGoal: number) => void;
   onJoinRoom: (code: string) => void;
   onQuickMatch: () => void;
+  onSpectateRoom: (code: string) => void;
+  onSpectateLive: (raceGoal: number) => void;
   onLeaveRoom: () => void;
   onToggleReady: (ready: boolean) => void;
   onAddBot: () => void;
@@ -43,6 +45,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onCreateRoom,
   onJoinRoom,
   onQuickMatch,
+  onSpectateRoom,
+  onSpectateLive,
   onLeaveRoom,
   onToggleReady,
   onAddBot,
@@ -55,6 +59,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const meInRoom = currentRoom?.players.find((p) => p.id === playerId) ?? null;
+  const isSpectatorInRoom = Boolean(
+    currentRoom?.spectators?.some((s) => s.id === playerId)
+  );
   const isHost = Boolean(meInRoom?.isHost);
 
   const handleCopyCode = () => {
@@ -165,12 +172,22 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!connected}
+                  data-testid="spectate-live-button"
+                  onClick={() => onSpectateLive(raceGoal)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border-2 border-[#25384a] bg-[#0f4c5c] hover:bg-[#0c3f4d] disabled:opacity-50 text-[#ffe484] text-sm font-bold shadow-[0_3px_0_#25384a] cursor-pointer whitespace-nowrap"
+                >
+                  <Eye className="w-4 h-4" />
+                  观战实时赛
+                </button>
                 <button
                   type="button"
                   disabled={!connected}
                   onClick={onQuickMatch}
-                  className="px-4 py-2 rounded-xl border-2 border-[#25384a] bg-[#189ab4] hover:bg-[#13859c] disabled:opacity-50 text-white text-sm font-bold shadow-[0_3px_0_#25384a] cursor-pointer whitespace-nowrap"
+                  className="px-3.5 py-2 rounded-xl border-2 border-[#25384a] bg-[#189ab4] hover:bg-[#13859c] disabled:opacity-50 text-white text-sm font-bold shadow-[0_3px_0_#25384a] cursor-pointer whitespace-nowrap"
                 >
                   快速匹配
                 </button>
@@ -178,9 +195,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   type="button"
                   disabled={!connected}
                   onClick={() => onCreateRoom(raceGoal)}
-                  className="px-4 py-2 rounded-xl border-2 border-[#25384a] bg-[#f46b55] hover:bg-[#e55a44] disabled:opacity-50 text-white text-sm font-bold shadow-[0_3px_0_#25384a] cursor-pointer whitespace-nowrap"
+                  className="px-3.5 py-2 rounded-xl border-2 border-[#25384a] bg-[#f46b55] hover:bg-[#e55a44] disabled:opacity-50 text-white text-sm font-bold shadow-[0_3px_0_#25384a] cursor-pointer whitespace-nowrap"
                 >
-                  创建竞技房间
+                  创建房间
                 </button>
               </div>
             </div>
@@ -229,6 +246,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 <div className="flex flex-col gap-2">
                   {rooms.map((room) => {
                     const joinable = room.status === 'waiting' && room.playerCount < room.maxPlayers;
+                    const spectatable = room.status !== 'finished';
                     return (
                       <div
                         key={room.code}
@@ -242,19 +260,42 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                             <span className="text-sm font-bold truncate">{room.hostName} 的海岸赛</span>
                           </div>
                           <div className="text-xs text-[#5b7485] font-hud-num">
-                            {room.playerCount}/{room.maxPlayers} 人 · {room.raceGoal}m ·{' '}
-                            {room.status === 'waiting' ? '等待发车' : '比赛中'}
+                            {room.playerCount}/{room.maxPlayers} 人
+                            {room.spectatorCount && room.spectatorCount > 0
+                              ? ` · ${room.spectatorCount} 观战`
+                              : ''}
+                            {' · '}
+                            {room.raceGoal}m ·{' '}
+                            {room.status === 'waiting'
+                              ? '等待发车'
+                              : room.status === 'countdown'
+                                ? '倒计时'
+                                : '比赛中'}
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={!joinable}
-                          onClick={() => onJoinRoom(room.code)}
-                          className="px-3.5 py-1.5 rounded-xl border-2 border-[#25384a] bg-[#189ab4] hover:bg-[#13859c] disabled:bg-[#d8cfc0] disabled:text-[#6f7e87] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-                        >
-                          {joinable ? '加入竞技' : '已开赛'}
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {spectatable && (
+                            <button
+                              type="button"
+                              data-testid={`spectate-room-${room.code}`}
+                              onClick={() => onSpectateRoom(room.code)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border-2 border-[#25384a] bg-[#0f4c5c] hover:bg-[#0c3f4d] text-[#ffe484] text-xs font-bold cursor-pointer whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              {joinable ? '观战' : '进入观战'}
+                            </button>
+                          )}
+                          {joinable && (
+                            <button
+                              type="button"
+                              onClick={() => onJoinRoom(room.code)}
+                              className="px-3.5 py-1.5 rounded-xl border-2 border-[#25384a] bg-[#189ab4] hover:bg-[#13859c] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                            >
+                              加入竞技
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -362,12 +403,19 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             {/* Room Footer Primary Action */}
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5d8c0]">
               <p className="text-xs text-[#567080]">
-                {isHost
-                  ? '可邀好友输入房间码加入，或添加 AI 陪跑立即开赛。'
-                  : '等待房主点击发车，全员将同步进入同一条海岸木栈道。'}
+                {isSpectatorInRoom
+                  ? '你正在以观战模式等待比赛发车，开赛后可随时点击选手列表锁定视角与轨迹。'
+                  : isHost
+                    ? '可邀好友输入房间码加入，或添加 AI 陪跑立即开赛。'
+                    : '等待房主点击发车，全员将同步进入同一条海岸木栈道。'}
               </p>
 
-              {isHost ? (
+              {isSpectatorInRoom ? (
+                <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border-2 border-[#25384a] bg-[#0f4c5c] text-[#ffe484] text-xs font-bold whitespace-nowrap">
+                  <Eye className="w-3.5 h-3.5" />
+                  观战等待发车
+                </span>
+              ) : isHost ? (
                 <button
                   type="button"
                   data-start="true"

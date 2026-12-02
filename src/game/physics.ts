@@ -1,6 +1,7 @@
 import { getBikePreset, type BikeSkillKind, type BikeTypeId } from './bikes';
 import { getTrackTheme, type TrackThemeId } from './tracks';
 import {
+  findNearestSafeTrackPoint,
   getActiveGapAt,
   getHazardCollisionProfile,
   getHazardWorldX,
@@ -32,6 +33,13 @@ export const GOLDEN_CHARGE_PER_FISH = 5.5; // ~18 fish fills Golden Fever!
 export const STAMINA_DRAIN_PER_SEC = 4.6;
 export const FISH_STAMINA_REFILL = 11.5;
 
+// Multiplayer off-track recovery & forced DNF thresholds
+export const MAX_MP_OFF_TRACK_RECOVERIES = 2;
+export const OFF_TRACK_RECOVERY_DELAY = 0.72; // seconds off-track before snapping back to nearest safe track point
+export const OFF_TRACK_DNF_TIMEOUT = 2.4; // continuous off-track seconds before forcing DNF
+export const OFF_TRACK_POST_RECOVERY_DNF_DELAY = 0.85; // off-track grace after exhausting recoveries before DNF
+export const TOTAL_OFF_TRACK_DNF_LIMIT = 4.2; // cumulative off-track time cap before forcing DNF
+
 export function createInitialRiderState(
   trackSeed: number,
   bikeType: BikeTypeId = 'cruiser',
@@ -54,6 +62,7 @@ export function createInitialRiderState(
     maxComboReached: 0,
     comboTimer: 0,
     gapsCleared: 0,
+    rampJumps: 0,
     lastGapSegmentCleared: -1,
     fallingInGap: false,
     goldenGauge: 0,
@@ -73,7 +82,11 @@ export function createInitialRiderState(
     hitFlashTimer: 0,
     staggerTimer: 0,
     slowTimer: 0,
+    offTrackTimer: 0,
+    totalOffTrackTime: 0,
+    offTrackRecoveries: 0,
     alive: true,
+    dnf: false,
     finished: false,
     finishTime: null,
     failReason: null,
@@ -85,18 +98,25 @@ export function createInitialRiderState(
 export interface StepEvents {
   collectedFish: FishItem[];
   jumped: boolean;
+  jumpTakeoffVy: number;
   landed: boolean;
+  landingImpactSpeed: number;
+  landingAirTime: number;
   smoothLanding: boolean;
   boosted: boolean;
+  rampLaunched: boolean;
   goldenTriggered: boolean;
   skillActivated: BikeSkillKind | null;
   hitHazard: HazardItem | null;
   hitProfile: HazardCollisionProfile | null;
   smashedHazard: HazardItem | null;
+  collisionSpeed: number;
   fishBouncedOut: boolean;
   levelUp: number | null;
   fellOff: boolean;
   fellInGap: boolean;
+  recoveredToTrack: boolean;
+  forcedDnf: boolean;
   clearedGap: boolean;
   reachedFinish: boolean;
 }
@@ -121,18 +141,25 @@ export function stepRiderPhysics(
   const events: StepEvents = {
     collectedFish: [],
     jumped: false,
+    jumpTakeoffVy: 0,
     landed: false,
+    landingImpactSpeed: 0,
+    landingAirTime: 0,
     smoothLanding: false,
     boosted: false,
+    rampLaunched: false,
     goldenTriggered: false,
     skillActivated: null,
     hitHazard: null,
     hitProfile: null,
     smashedHazard: null,
+    collisionSpeed: 0,
     fishBouncedOut: false,
     levelUp: null,
     fellOff: false,
     fellInGap: false,
+    recoveredToTrack: false,
+    forcedDnf: false,
     clearedGap: false,
     reachedFinish: false,
   };
@@ -306,6 +333,7 @@ export function stepRiderPhysics(
     state.coyoteTimer = 0;
     state.jumpBufferTimer = 0;
     events.jumped = true;
+    events.jumpTakeoffVy = state.vy;
   }
 
   // Variable jump cut if jump key released early while ascending (disabled during Takeoff Flight)
@@ -341,40 +369,49 @@ export function stepRiderPhysics(
     }
 
     if (!activeGap && !state.fallingInGap && !takeoffActive && state.y <= 0) {
-      state.y = 0;
-      if (state.vy < -2.5) {
-        events.landed = true;
-        // Clean airborne leap landing awards Smooth! Boost (Offroad Shield gets extra boost!)
-        if (state.airTime >= 0.42 && Math.abs(state.lean) < 0.36) {
-          events.smoothLanding = true;
-          state.boostTimer = Math.max(state.boostTimer, shieldActive ? 1.85 : 1.35);
-          state.stamina = Math.min(100, state.stamina + 8);
+      const landCenter = getTrackCenterX(state.z, trackSeed, themeId);
+      const landHalfW = getTrackWidth(state.z, trackSeed, themeId) * 0.5;
+      if (Math.abs(state.x - landCenter) > landHalfW + 0.38) {
+        // Jumped sideways off the boardwalk and dropped below deck height
+        if (mode === 'solo') {
+          state.alive = false;
+          state.failReason = 'water';
+          events.collisionSpeed = state.speed;
+          events.fellOff = true;
+          return events;
         }
-      }
-      state.vy = 0;
-      state.grounded = true;
-      state.airTime = 0;
-    } else if (state.fallingInGap && state.y <= -1.2) {
-      // Fell down through the boardwalk gap onto the beach/water below!
-      events.fellInGap = true;
-      if (mode === 'multiplayer') {
-        // Competitive mode: bounce back onto the far lip with a speed penalty
-        const seg = Math.floor(state.z / SEGMENT_LENGTH);
-        const gapObj = getSegmentGap(seg, trackSeed, themeId);
-        state.z = gapObj ? gapObj.zEnd + 0.6 : state.z + 2.5;
-        state.x = getTrackCenterX(state.z, trackSeed, themeId);
-        state.y = 0.35;
-        state.vy = 2.5;
-        state.fallingInGap = false;
+        // In multiplayer: let gravity pull rider off the deck so off-track recovery / DNF watchdog handles it
         state.grounded = false;
-        state.speed = Math.max(8, state.speed * 0.5);
-        state.hitFlashTimer = 0.4;
-        state.invulnTimer = 0.9;
+        state.fallingInGap = true;
       } else {
+        state.y = 0;
+        if (state.vy < -2.5) {
+          events.landed = true;
+          events.landingImpactSpeed = Math.abs(state.vy);
+          events.landingAirTime = state.airTime;
+          // Clean airborne leap landing awards Smooth! Boost (Offroad Shield gets extra boost!)
+          if (state.airTime >= 0.42 && Math.abs(state.lean) < 0.36) {
+            events.smoothLanding = true;
+            state.boostTimer = Math.max(state.boostTimer, shieldActive ? 1.85 : 1.35);
+            state.stamina = Math.min(100, state.stamina + 8);
+          }
+        }
+        state.vy = 0;
+        state.grounded = true;
+        state.airTime = 0;
+      }
+    } else if (state.fallingInGap && state.y <= -1.2) {
+      // Fell down through a boardwalk gap or off the deck edge into the water below
+      if (mode === 'solo') {
+        events.collisionSpeed = state.speed;
+        events.fellInGap = true;
         state.alive = false;
         state.failReason = 'gap';
         return events;
       }
+      // Clamp fall depth in multiplayer while off-track recovery / DNF timer runs
+      state.y = -1.2;
+      state.vy = 0;
     }
   }
 
@@ -394,26 +431,89 @@ export function stepRiderPhysics(
     events.clearedGap = true;
   }
 
-  // Check boardwalk lateral boundaries (Takeoff Flight gently keeps rider safe in the air!)
+  // Check boardwalk lateral boundaries & multiplayer off-track recovery / forced DNF
   const trackCenter = getTrackCenterX(state.z, trackSeed, themeId);
   const halfWidth = getTrackWidth(state.z, trackSeed, themeId) * 0.5;
   const distFromCenter = Math.abs(state.x - trackCenter);
+  const isBeyondTrackEdge = distFromCenter > halfWidth + 0.38;
 
-  if (distFromCenter > halfWidth + 0.38) {
-    if (mode === 'multiplayer' || takeoffActive) {
-      state.x = trackCenter + Math.sign(state.x - trackCenter) * (halfWidth - 0.35);
-      state.vx = 0;
-      if (!takeoffActive) {
-        state.speed = Math.max(8, state.speed * 0.55);
-        state.hitFlashTimer = 0.35;
-        state.invulnTimer = 0.7;
+  if (takeoffActive && isBeyondTrackEdge) {
+    // Wing Glider active flight gently keeps rider inside the coastal sky corridor
+    state.x = trackCenter + Math.sign(state.x - trackCenter) * (halfWidth - 0.35);
+    state.vx = 0;
+  } else if (mode === 'solo') {
+    if (
+      isBeyondTrackEdge &&
+      (state.grounded || state.y <= 0.12 || distFromCenter > halfWidth + 1.05)
+    ) {
+        state.alive = false;
+        state.failReason = 'water';
+        events.collisionSpeed = state.speed;
         events.fellOff = true;
+        return events;
       }
-    } else if (state.grounded) {
-      state.alive = false;
-      state.failReason = 'water';
-      events.fellOff = true;
-      return events;
+    } else {
+      // Multiplayer collision correction, recovery to nearest track point, and forced DNF timeout
+      const isOffTrackNow = isBeyondTrackEdge || state.fallingInGap || state.y < -0.35;
+      if (isOffTrackNow) {
+        // If riding off the side on deck, let gravity drop rider off the edge cleanly
+        if (isBeyondTrackEdge && state.grounded) {
+          state.grounded = false;
+          state.fallingInGap = true;
+        }
+        state.offTrackTimer += dt;
+        state.totalOffTrackTime += dt;
+
+        const recoveriesExhausted = state.offTrackRecoveries >= MAX_MP_OFF_TRACK_RECOVERIES;
+        const shouldForceDnf =
+          state.offTrackTimer >= OFF_TRACK_DNF_TIMEOUT ||
+          state.totalOffTrackTime >= TOTAL_OFF_TRACK_DNF_LIMIT ||
+          (recoveriesExhausted &&
+            (state.offTrackTimer >= OFF_TRACK_POST_RECOVERY_DNF_DELAY || state.y <= -1.1));
+
+        if (shouldForceDnf) {
+          events.collisionSpeed = state.speed;
+          state.alive = false;
+          state.dnf = true;
+          state.failReason = 'dnf';
+          state.speed = 0;
+          events.fellOff = true;
+          events.forcedDnf = true;
+          return events;
+        }
+
+        // Recovery mechanism: reset rider coordinates to nearest safe track point!
+        const shouldRecover =
+          !recoveriesExhausted &&
+          (state.y <= -1.05 ||
+            state.offTrackTimer >= OFF_TRACK_RECOVERY_DELAY ||
+            distFromCenter > halfWidth + 1.45);
+
+        if (shouldRecover) {
+          events.collisionSpeed = state.speed;
+          const safePt = findNearestSafeTrackPoint(state.z, trackSeed, themeId);
+          state.z = safePt.z;
+          state.x = safePt.x;
+          state.y = 0.42;
+          state.vy = 2.6;
+          state.vx = 0;
+          state.lean = 0;
+          state.steerAngle = 0;
+          state.fallingInGap = false;
+          state.grounded = false;
+          state.offTrackTimer = 0;
+          state.offTrackRecoveries += 1;
+          state.speed = Math.max(8.5, state.speed * 0.56);
+          state.hitFlashTimer = 0.45;
+          state.invulnTimer = 1.2;
+          events.recoveredToTrack = true;
+          events.fellOff = true;
+        }
+    } else {
+      state.offTrackTimer = 0;
+      if (state.totalOffTrackTime > 0) {
+        state.totalOffTrackTime = Math.max(0, state.totalOffTrackTime - 0.12 * dt);
+      }
     }
   }
 
@@ -422,13 +522,10 @@ export function stepRiderPhysics(
   state.stamina = Math.max(0, state.stamina - STAMINA_DRAIN_PER_SEC * drainScale * dt);
 
   if (state.stamina <= 0) {
-    if (mode === 'solo') {
-      state.alive = false;
-      state.failReason = 'stamina';
-      return events;
-    } else {
-      state.speed = Math.min(state.speed, 11.5);
-    }
+    state.alive = false;
+    if (mode === 'multiplayer') state.dnf = true;
+    state.failReason = 'stamina';
+    return events;
   }
 
   // Fish collection (Magnet skill & Takeoff Flight expand pickup reach!)
@@ -491,7 +588,10 @@ export function stepRiderPhysics(
           state.grounded = false;
           state.fallingInGap = false;
           state.stamina = Math.min(100, state.stamina + 14);
+          state.rampJumps += 1;
           events.boosted = true;
+          events.rampLaunched = true;
+          events.jumpTakeoffVy = state.vy;
         }
       } else {
         const cleared = state.y > hazard.height - 0.1;
@@ -499,12 +599,14 @@ export function stepRiderPhysics(
           // Golden Fever / Nitro Boost / Offroad Shield smashes straight through obstacles!
           hazard.triggered = true;
           events.smashedHazard = hazard;
+          events.collisionSpeed = state.speed;
           state.stamina = Math.min(100, state.stamina + 6);
         } else if (!cleared && state.invulnTimer <= 0) {
           const profile = getHazardCollisionProfile(hazard.kind);
           hazard.triggered = true;
           events.hitHazard = hazard;
           events.hitProfile = profile;
+          events.collisionSpeed = state.speed;
           state.hitFlashTimer = Math.max(0.35, profile.staggerSec);
           state.staggerTimer = Math.max(state.staggerTimer, profile.staggerSec);
           state.slowTimer = Math.max(state.slowTimer, profile.slowdownSec);
@@ -520,20 +622,15 @@ export function stepRiderPhysics(
             events.fishBouncedOut = true;
           }
 
-          if (mode === 'solo') {
-            state.stamina = Math.max(0, state.stamina - profile.staminaPenalty);
-            state.speed = Math.max(7.2, state.speed * profile.speedFactor);
-            state.vy = profile.knockbackVy;
-            state.grounded = false;
-            if (state.stamina <= 0) {
-              state.alive = false;
-              state.failReason = 'obstacle';
-              return events;
-            }
-          } else {
-            state.speed = Math.max(7.0, state.speed * (profile.speedFactor * 0.92));
-            state.vy = profile.knockbackVy;
-            state.grounded = false;
+          state.stamina = Math.max(0, state.stamina - profile.staminaPenalty);
+          state.speed = Math.max(7.2, state.speed * profile.speedFactor);
+          state.vy = profile.knockbackVy;
+          state.grounded = false;
+          if (state.stamina <= 0) {
+            state.alive = false;
+            if (mode === 'multiplayer') state.dnf = true;
+            state.failReason = 'obstacle';
+            return events;
           }
         }
       }

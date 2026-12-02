@@ -1,36 +1,81 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { fileURLToPath } from 'url';
+import { defineConfig, type Plugin } from 'vite';
+import {
+  copyUnbundledSrcAssets,
+  verifyPostBuildIntegrity,
+  verifyPreBuildIntegrity,
+} from './scripts/buildIntegrity.ts';
+
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+function createBuildIntegrityPlugin(): Plugin {
+  let resolvedOutDir = 'dist';
+
+  return {
+    name: 'pelicycle-assets-and-integrity',
+    apply: 'build',
+    configResolved(config) {
+      resolvedOutDir = config.build.outDir || 'dist';
+    },
+    buildStart() {
+      const preReport = verifyPreBuildIntegrity(ROOT_DIR);
+      if (!preReport.ok) {
+        throw new Error(
+          `[Build Integrity] Pre-build check failed:\n- ${preReport.errors.join('\n- ')}`
+        );
+      }
+    },
+    closeBundle(error?: Error) {
+      if (error) {
+        return;
+      }
+      // Copies src/assets into <outDir>/src/assets so root-relative URLs like
+      // "/src/assets/images/..." resolve reliably in production builds.
+      const copyResult = copyUnbundledSrcAssets(ROOT_DIR, resolvedOutDir);
+      const postReport = verifyPostBuildIntegrity(ROOT_DIR, resolvedOutDir);
+      if (!postReport.ok) {
+        throw new Error(
+          `[Build Integrity] Post-build check failed:\n- ${postReport.errors.join('\n- ')}`
+        );
+      }
+      const mb = ((postReport.totalBytes ?? 0) / (1024 * 1024)).toFixed(2);
+      const copiedSummary = copyResult.skipped
+        ? '0 unbundled src/assets'
+        : `${copyResult.copiedFiles.length} unbundled src/assets copied`;
+      console.log(
+        `[Build Integrity] Verified ${postReport.verifiedAssets ?? 0} output asset(s) (${copiedSummary}), total ${mb} MB.`
+      );
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-        },
-      },
-    ],
+    base: '/',
+    plugins: [react(), tailwindcss(), createBuildIntegrityPlugin()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': ROOT_DIR,
+      },
+    },
+    build: {
+      outDir: 'dist',
+      copyPublicDir: false,
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/three/')) {
+              return 'vendor-three';
+            }
+            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+              return 'vendor-react';
+            }
+          },
+        },
       },
     },
     server: {

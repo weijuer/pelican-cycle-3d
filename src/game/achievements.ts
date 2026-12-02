@@ -1,10 +1,11 @@
+import type { TrackThemeId } from './tracks.ts';
 import type {
   AchievementDefinition,
   AchievementProgressState,
   AchievementToast,
   PelicanAccessoryId,
   PelicanHatId,
-} from './types';
+} from './types.ts';
 
 export const ACHIEVEMENT_STORAGE_KEY = 'pelicycle_achievements_v2';
 
@@ -27,6 +28,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     accentHex: '#2ec4e6',
     icon: 'fish',
     hatReward: 'bucket',
+    trackThemeReward: 'tropical',
   },
   {
     id: 'combo_master',
@@ -67,6 +69,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     accentHex: '#f46b55',
     icon: 'leap',
     hatReward: 'captain',
+    trackThemeReward: 'sakura',
   },
   {
     id: 'storm_rider',
@@ -94,6 +97,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     accentHex: '#10b981',
     icon: 'trophy',
     hatReward: 'aviator',
+    trackThemeReward: 'volcano',
   },
   {
     id: 'combo_god',
@@ -147,6 +151,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     accentHex: '#8b5cf6',
     icon: 'crown',
     hatReward: 'crown',
+    trackThemeReward: 'glacier',
   },
   {
     id: 'tempest_master',
@@ -196,6 +201,50 @@ export function getUnlockedAccessories(state: AchievementProgressState): Pelican
     }
   }
   return accs;
+}
+
+export interface TrackThemeMedalEntry {
+  themeId: TrackThemeId;
+  achievement: AchievementDefinition;
+  unlocked: boolean;
+  bestValue: number;
+  progressRatio: number;
+}
+
+const TRACK_MEDAL_ORDER: TrackThemeId[] = ['tropical', 'sakura', 'volcano', 'glacier'];
+
+export function getUnlockedTrackRewards(state: AchievementProgressState): TrackThemeId[] {
+  const unlockedSet = new Set(state.unlockedIds);
+  const rewards: TrackThemeId[] = [];
+  for (const themeId of TRACK_MEDAL_ORDER) {
+    const def = ACHIEVEMENTS.find((a) => a.trackThemeReward === themeId);
+    if (def && unlockedSet.has(def.id)) {
+      rewards.push(themeId);
+    }
+  }
+  return rewards;
+}
+
+export function getTrackThemeMedals(state: AchievementProgressState): TrackThemeMedalEntry[] {
+  const unlockedSet = new Set(state.unlockedIds);
+  const entries: TrackThemeMedalEntry[] = [];
+  for (const themeId of TRACK_MEDAL_ORDER) {
+    const achievement = ACHIEVEMENTS.find((a) => a.trackThemeReward === themeId);
+    if (!achievement) continue;
+    const unlocked = unlockedSet.has(achievement.id);
+    const bestValue = state.bestValues[achievement.id] ?? 0;
+    const progressRatio = unlocked
+      ? 1
+      : Math.max(0, Math.min(1, bestValue / Math.max(1, achievement.target)));
+    entries.push({
+      themeId,
+      achievement,
+      unlocked,
+      bestValue,
+      progressRatio,
+    });
+  }
+  return entries;
 }
 
 export interface RunPerformanceSample {
@@ -315,6 +364,7 @@ export function evaluateAchievements(
         icon: def.icon,
         hatReward: def.hatReward,
         accessoryReward: def.accessoryReward,
+        trackThemeReward: def.trackThemeReward,
         unlockedAt: nowMs,
       });
     }
